@@ -224,7 +224,9 @@ function moveItem(index: number, offset: number) {
       </StudioSelectField>
       <textarea v-else-if="property.type === 'text'" :value="String(value ?? '')" rows="2" @input="updateText" />
       <EntityPresetValueInput v-else-if="property.entityPresetField" :field="property.entityPresetField"
-        :label="property.label" :model-value="String(value ?? '')" @update:model-value="emit('update:modelValue', $event)" />
+        :label="property.label" :model-value="String(value ?? '')"
+        :empty-value="property.entityPresetField === 'guid' ? String(property.defaultValue) : undefined"
+        @update:model-value="emit('update:modelValue', $event)" />
       <input v-else :value="String(value ?? '')" @input="updateText" />
     </label>
   </div>

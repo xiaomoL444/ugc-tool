@@ -4,6 +4,8 @@ import type {
   PerformanceClip,
 } from "../types/DialogueNode";
 
+const DEFAULT_CAMERA_GUID = "0";
+
 // 对应 assets/DSFGStudio 的 V2.0 PositionSlot；位置和旋转共用此模板。
 export const CAMERA_SLOT_PROPERTIES: ClipPropertyDefinition[] = [
   { key: "space", label: "坐标空间", type: "select", defaultValue: 0,
@@ -12,9 +14,9 @@ export const CAMERA_SLOT_PROPERTIES: ClipPropertyDefinition[] = [
     options: ["NOLOC_Vector3", "NOLOC_Guid", "NOLOC_Entity"].map((value) => ({ label: value, value })) },
   { key: "vector3", label: "Vector3", type: "vector3", defaultValue: "0,0,0", step: 0.01,
     visibleWhen: { key: "pointType", values: ["NOLOC_Vector3"] } },
-  { key: "guid", label: "GUID", type: "string", defaultValue: "0",
+  { key: "guid", label: "GUID", type: "string", defaultValue: DEFAULT_CAMERA_GUID,
     entityPresetField: "guid",
-    description: "整数 ID，以文本保存，避免大整数精度丢失。",
+    description: "整数 ID，清空时自动填 0。以文本保存，避免大整数精度丢失。",
     visibleWhen: { key: "pointType", values: ["NOLOC_Guid"] } },
   { key: "entity", label: "实体", type: "string", defaultValue: "",
     entityPresetField: "entityQuery",
@@ -126,7 +128,7 @@ export const CAMERA_CLIP_COMPONENT_TEMPLATE: ClipComponentTemplate = {
   ],
 };
 
-/** Normalize known enums and optional classic snapping without changing source drafts or point data. */
+/** Normalize legacy camera values without mutating the source draft. */
 export function normalizeCameraMotion(value: unknown, kind: "position" | "rotation", forceSnapToTarget = false): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   const source = value as Record<string, unknown>;
@@ -139,7 +141,13 @@ export function normalizeCameraMotion(value: unknown, kind: "position" | "rotati
     ...(forceSnapToTarget && type === (kind === "position" ? "NOLOC_Follow" : "NOLOC_LookAt") ? { snapToTarget: true } : {}),
     ...(Array.isArray(source.slot) ? { slot: source.slot.map(slot => {
       if (!slot || typeof slot !== "object" || Array.isArray(slot)) return slot;
-      return { ...slot, ...(pointTypes.includes(slot.pointType) ? { pointType: `NOLOC_${slot.pointType}` } : {}) };
+      const guid = slot.guid;
+      const needsDefaultGuid = guid === null || (typeof guid === "string" && !/^[+-]?\d+$/.test(guid.trim()));
+      return {
+        ...slot,
+        ...(pointTypes.includes(slot.pointType) ? { pointType: `NOLOC_${slot.pointType}` } : {}),
+        ...(needsDefaultGuid ? { guid: DEFAULT_CAMERA_GUID } : {}),
+      };
     }) } : {}),
   };
 }

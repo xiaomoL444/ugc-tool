@@ -7,7 +7,7 @@ import "../../studioSelect.css";
 import { useEntityPresets } from "./useEntityPresets";
 import { getEntityPresetValueOptions } from "./entityPresets";
 
-const props = defineProps<{ field: "guid" | "entityQuery"; label: string; modelValue: string }>();
+const props = defineProps<{ field: "guid" | "entityQuery"; label: string; modelValue: string; emptyValue?: string }>();
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 const { availablePresets, ready, error, retry } = useEntityPresets();
 const options = computed(() => getEntityPresetValueOptions(availablePresets.value, props.field));
@@ -21,7 +21,7 @@ const menuProps: HTMLAttributes & { "data-clip-editor": string } = { "data-clip-
       :menu-props="menuProps" :aria-label="label + '实体预设'" placeholder="搜索实体预设"
       @update:value="emit('update:modelValue', $event)" />
     <TypedValueInput :model-value="modelValue" :value-type="field === 'guid' ? 'Guid' : 'String'" :aria-label="label"
-      placeholder="也可手动填写" @update:model-value="emit('update:modelValue', $event)" />
+      :empty-value="emptyValue" placeholder="也可手动填写" @update:model-value="emit('update:modelValue', $event)" />
     <small v-if="error" role="alert">{{ error }} <button type="button" @click="retry().catch(() => undefined)">重试</button></small>
     <small v-else-if="ready && !options.length">暂无可用值，请在实体预设中填写{{ field === 'guid' ? 'guid' : '实体查询' }}。</small>
   </span>

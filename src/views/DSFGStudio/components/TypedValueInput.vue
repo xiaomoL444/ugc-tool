@@ -5,7 +5,7 @@ import { getPublicEventParameterDefault } from "./EntityPresetEditor/publicEvent
 import { getTypedValueError, isTypedValueDraft } from "./typedValueInput";
 import StudioSelectField from "./StudioSelectField.vue";
 
-const props = withDefaults(defineProps<{ modelValue?: string; valueType: PublicEventParamType }>(), { modelValue: "" });
+const props = withDefaults(defineProps<{ modelValue?: string; valueType: PublicEventParamType; emptyValue?: string }>(), { modelValue: "" });
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 const input = ref<HTMLInputElement>();
 const composing = ref(false);
@@ -21,6 +21,10 @@ function updateValue(event: Event) {
   if (!isTypedValueDraft(props.valueType, element.value)) {
     element.value = acceptedValue.value;
     return;
+  }
+  if (element.value === "" && props.emptyValue !== undefined) {
+    element.value = props.emptyValue;
+    element.setSelectionRange(0, element.value.length);
   }
   if (element.value !== acceptedValue.value) {
     acceptedValue.value = element.value;
