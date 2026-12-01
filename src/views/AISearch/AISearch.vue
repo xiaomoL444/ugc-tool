@@ -107,8 +107,8 @@
               <span v-else>{{ entry.name }}</span>
             </div>
             <div v-if="entry.filename || entry.githubUrl" class="agent-skill-actions">
-              <a v-if="entry.filename" class="agent-skill-download" :href="agentDownloadsOss.path(entry.filename)" :download="entry.filename" :aria-label="`${t(entry.downloadLabelKey)} · ${entry.agent}`" target="_blank" rel="noopener">
-                <SearchIcon name="download" />{{ t(entry.downloadLabelKey) }}
+              <a v-if="entry.filename" class="agent-skill-download" :href="agentDownloadsOss.path(entry.filename)" :download="entry.filename" :aria-label="`${t('aiSearch.agentSkills.downloadPlugin')} · ${entry.agent}`" target="_blank" rel="noopener">
+                <SearchIcon name="download" />{{ t('aiSearch.agentSkills.downloadPlugin') }}
               </a>
               <a v-if="entry.githubUrl" class="agent-skill-source" :href="entry.githubUrl" target="_blank" rel="noopener">
                 {{ t('aiSearch.agentSkills.githubSource') }}<SearchIcon name="external" />
@@ -181,8 +181,7 @@ const agentTools = [
     agent: 'Codex',
     icon: new URL('./codex-icon.png', import.meta.url).href,
     name: 'ugc-asset-search',
-    filename: 'ugc-asset-search-codex-skill.zip',
-    downloadLabelKey: 'aiSearch.agentSkills.downloadSkill',
+    filename: 'ugc-asset-search-codex-plugin.zip',
     githubUrl: 'https://github.com/xiaomoL444/ugc-asset-search-codex-skill',
   },
   {
@@ -197,7 +196,6 @@ const agentTools = [
     icon: new URL('./antigravity-icon.png', import.meta.url).href,
     name: 'ugc-asset-search',
     filename: 'ugc-asset-search-antigravity-plugin.zip',
-    downloadLabelKey: 'aiSearch.agentSkills.downloadPlugin',
     githubUrl: 'https://github.com/xiaomoL444/ugc-asset-search-antigravity-plugin',
   },
 ]
