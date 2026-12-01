@@ -249,10 +249,13 @@
 .ai-search-dialog .agent-skill-source svg { width: 11px; height: 11px; }
 @media (max-width: 420px) {
   .ai-search-dialog .agent-skill-row { gap: 8px; padding: 10px; }
+  .ai-search-dialog .agent-skill-row:not(.has-download) { grid-auto-flow: row; row-gap: 4px; }
+  .ai-search-dialog .agent-skill-row:not(.has-download) .agent-skill-actions { grid-column: 2; justify-self: start; }
   .ai-search-dialog .agent-skill-icon { width: 40px; height: 40px; border-radius: 10px; }
   .ai-search-dialog .agent-skill-download { padding-right: 8px; padding-left: 8px; }
 }
 @media (max-width: 360px) {
+  .ai-search-dialog .agent-skill-name strong { font-size: 14px; }
   .ai-search-dialog .agent-skill-actions { max-width: 100px; }
   .ai-search-dialog .agent-skill-download { text-align: center; white-space: normal; }
   .ai-search-dialog .agent-skill-download svg { display: none; }

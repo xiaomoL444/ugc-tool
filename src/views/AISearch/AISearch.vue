@@ -99,15 +99,15 @@
           <button type="button" class="icon-button" :aria-label="t('aiSearch.dismiss')" @click="closeAgentSkills"><SearchIcon name="close" /></button>
         </div>
         <ul class="agent-skill-list">
-          <li v-for="entry in agentTools" :key="entry.agent" class="agent-skill-row">
+          <li v-for="entry in agentTools" :key="entry.agent" class="agent-skill-row" :class="{ 'has-download': entry.filename }">
             <img class="agent-skill-icon" :src="entry.icon" width="48" height="48" alt="" />
             <div class="agent-skill-name">
               <strong>{{ entry.agent }}</strong>
               <span v-if="entry.installHintKey" class="agent-skill-install-hint">{{ t(entry.installHintKey, { name: entry.name }) }}</span>
               <span v-else>{{ entry.name }}</span>
             </div>
-            <div v-if="entry.filename" class="agent-skill-actions">
-              <a class="agent-skill-download" :href="agentDownloadsOss.path(entry.filename)" :download="entry.filename" :aria-label="`${t(entry.downloadLabelKey)} · ${entry.agent}`" target="_blank" rel="noopener">
+            <div v-if="entry.filename || entry.githubUrl" class="agent-skill-actions">
+              <a v-if="entry.filename" class="agent-skill-download" :href="agentDownloadsOss.path(entry.filename)" :download="entry.filename" :aria-label="`${t(entry.downloadLabelKey)} · ${entry.agent}`" target="_blank" rel="noopener">
                 <SearchIcon name="download" />{{ t(entry.downloadLabelKey) }}
               </a>
               <a v-if="entry.githubUrl" class="agent-skill-source" :href="entry.githubUrl" target="_blank" rel="noopener">
@@ -190,6 +190,15 @@ const agentTools = [
     icon: new URL('./deepseek-icon.svg', import.meta.url).href,
     name: 'miliastra-ugc-asset-search',
     installHintKey: 'aiSearch.agentSkills.deepSeekInstallHint',
+    githubUrl: 'https://github.com/xiaomoL444/ugc-asset-search-dsh-plugin',
+  },
+  {
+    agent: 'Antigravity',
+    icon: new URL('./antigravity-icon.png', import.meta.url).href,
+    name: 'ugc-asset-search',
+    filename: 'ugc-asset-search-antigravity-plugin.zip',
+    downloadLabelKey: 'aiSearch.agentSkills.downloadPlugin',
+    githubUrl: 'https://github.com/xiaomoL444/ugc-asset-search-antigravity-plugin',
   },
 ]
 const agentSkillsDialog = ref<HTMLDialogElement>()
