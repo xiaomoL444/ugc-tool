@@ -1,5 +1,5 @@
 import type { PublicEventParamType, PublicEventPreset, PublicEventVisibilityRule } from "../../EntityPresetEditor/publicEventPresets";
-import { getPublicEventParameterDefault } from "../../EntityPresetEditor/publicEventPresets";
+import { getPublicEventParameterDefault, isPublicEventVisibilityRule } from "../../EntityPresetEditor/publicEventPresets";
 import type { PerformanceClip } from "../types/DialogueNode";
 import type { DialogueProject } from "../types/FileStruct";
 import { createClipComponent } from "../config/clipComponentRegistry";
@@ -20,12 +20,13 @@ export function isPublicEventArgumentVisible(parameter: PublicEventArgument, par
   const rules = parameter.visibleWhen;
   if (!rules?.length) return true;
   // 缺失或损坏的条件保持显示，避免隐藏需要修正的数据。
-  if (!Array.isArray(rules) || rules.some(rule => !rule || !parameters.some(item => item?.id === rule.parameterId))) return true;
+  if (!Array.isArray(rules) || rules.some(rule => !isPublicEventVisibilityRule(rule) || !parameters.some(item => item?.id === rule.parameterId))) return true;
   return rules.every(rule => {
     const source = parameters.find(item => item.id === rule.parameterId)!;
-    return source.type === "Int32"
+    const equal = source.type === "Int32"
       ? /^[+-]?\d+$/.test(source.value.trim()) && /^[+-]?\d+$/.test(rule.equals.trim()) && Number(source.value) === Number(rule.equals)
       : source.value === rule.equals;
+    return rule.operator === "!=" ? !equal : equal;
   });
 }
 export function getPublicEventArguments(clip: PerformanceClip): PublicEventArgument[] {

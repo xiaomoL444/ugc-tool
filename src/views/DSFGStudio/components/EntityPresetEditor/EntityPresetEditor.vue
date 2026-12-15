@@ -50,7 +50,7 @@ const saveModuleSection = ref<InstanceType<typeof SaveModuleSection>>();
 import { createEntityPreset } from "./entityPresets";
 import { useEntityPresets } from "./useEntityPresets";
 import { usePublicEventPresets } from "./usePublicEventPresets";
-import { createPublicEventPreset, createPublicEventParameter, changePublicEventParameterType, PUBLIC_EVENT_PARAM_TYPES } from "./publicEventPresets";
+import { createPublicEventPreset, createPublicEventParameter, addPublicEventVisibilityRule, changePublicEventParameterType, PUBLIC_EVENT_PARAM_TYPES } from "./publicEventPresets";
 import { useSkillAnimationPresets } from "./useSkillAnimationPresets";
 import { createSkillAnimationPreset, getSkillAnimationConfigId } from "./skillAnimationPresets";
 
@@ -219,7 +219,7 @@ defineExpose({ prepareToLeave: flush });
                   <button type="button" class="parameter-delete" @click="preset.parameters.splice(paramIndex, 1)">删除参数</button>
                 </div>
                 <div class="parameter-visibility">
-                  <div class="visibility-heading"><span>显示条件</span><small>全部满足时显示，未设置时始终显示</small><button type="button" class="visibility-add" @click="(param.visibleWhen ??= []).push({ parameterId: '', equals: '' })">＋ 显示条件</button></div>
+                  <div class="visibility-heading"><span>显示条件</span><small>全部满足时显示，未设置时始终显示</small><button type="button" class="visibility-add" @click="addPublicEventVisibilityRule(param)">＋ 显示条件</button></div>
                   <div class="visibility-controls">
                     <div v-for="(rule, ruleIndex) in param.visibleWhen || []" :key="ruleIndex" class="visibility-rule">
                       <StudioSelectField v-model="rule.parameterId" class="condition-parameter" aria-label="显示条件参数">
@@ -227,7 +227,12 @@ defineExpose({ prepareToLeave: flush });
                         <option v-if="rule.parameterId && !preset.parameters.some(item => item.id === rule.parameterId)" :value="rule.parameterId">参数已删除，请重新选择</option>
                         <option v-for="source in preset.parameters.filter(item => item.id !== param.id)" :key="source.id" :value="source.id">{{ source.name || '未命名参数' }}</option>
                       </StudioSelectField>
-                      <span class="condition-operator">等于</span><TypedValueInput v-model="rule.equals" class="condition-value" :value-type="preset.parameters.find(item => item.id === rule.parameterId)?.type || 'String'" aria-label="显示条件匹配值" placeholder="例如：1" />
+                      <StudioSelectField :model-value="rule.operator ?? '=='" class="condition-operator" aria-label="显示条件运算符"
+                        @update:model-value="rule.operator = $event">
+                        <option value="==">等于</option>
+                        <option value="!=">不等于</option>
+                      </StudioSelectField>
+                      <TypedValueInput v-model="rule.equals" class="condition-value" :value-type="preset.parameters.find(item => item.id === rule.parameterId)?.type || 'String'" aria-label="显示条件匹配值" placeholder="例如：1" />
                       <button type="button" class="condition-remove" @click="param.visibleWhen?.splice(ruleIndex, 1)">删除条件</button>
                     </div>
                   </div>
@@ -280,9 +285,8 @@ defineExpose({ prepareToLeave: flush });
 .visibility-heading small { color: #8e9ab0; font-size: 11px; }
 .visibility-heading .visibility-add { margin-left: auto; padding: 5px 9px; border-color: #d7e2ef; color: #5c7c9f; background: #fff; font-size: 11px; white-space: nowrap; }
 .visibility-controls { display: grid; gap: 8px; min-width: 0; }
-.visibility-rule { display: grid; grid-template-columns: minmax(0,1.2fr) auto minmax(0,1fr) auto; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid #e3e9f3; border-radius: 7px; background: #fff; }
+.visibility-rule { display: grid; grid-template-columns: minmax(0,1.2fr) 96px minmax(0,1fr) auto; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid #e3e9f3; border-radius: 7px; background: #fff; }
 .visibility-rule :deep(.studio-select-field), .visibility-rule input { width: 100%; min-width: 0; }
-.condition-operator { white-space: nowrap; }
 .visibility-rule .condition-remove { padding: 7px 9px; border-color: transparent; color: #8a7c92; background: transparent; white-space: nowrap; }
 .visibility-rule .condition-remove:hover { border-color: #e6d6df; background: #fcf5f8; }
 .entity-editor { display: flex; flex-direction: column; height: 100%; min-height: 0; color: #334158; background: #f5f7fb; }
@@ -361,14 +365,16 @@ article.public-system-card { grid-template-columns:minmax(0,1fr) minmax(0,1fr) m
   .public-param-row { grid-template-columns: minmax(0,1fr); }
   .parameter-actions { grid-column: 1; grid-row: 2; justify-self: end; padding-top: 0; }
   .parameter-visibility { grid-row: 3; }
-  .visibility-rule { grid-template-columns: auto minmax(0,1fr) auto; }
+  .visibility-rule { grid-template-columns: 96px minmax(0,1fr) auto; }
   .visibility-rule :deep(.condition-parameter) { grid-column: 1 / -1; }
-  .condition-operator { grid-column: 1; grid-row: 2; }
+  .visibility-rule :deep(.condition-operator) { grid-column: 1; grid-row: 2; }
   .visibility-rule :deep(.condition-value) { grid-column: 2; grid-row: 2; }
   .condition-remove { grid-column: 3; grid-row: 2; }
 }
 @container public-parameters (max-width: 360px) {
   .parameter-fields { grid-template-columns: minmax(0,1fr); }
+  .visibility-rule { grid-template-columns: 96px minmax(0,1fr); }
+  .condition-remove { grid-column: 1 / -1; grid-row: 3; justify-self: end; }
   .visibility-heading { gap: 6px; }
   .visibility-heading small { flex-basis: 100%; }
   .visibility-heading .visibility-add { margin-left: 0; }

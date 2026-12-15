@@ -8,7 +8,13 @@ export const PUBLIC_EVENT_PARAM_TYPES = [
   { value: "Guid", label: "GUID" },
 ] as const;
 export type PublicEventParamType = typeof PUBLIC_EVENT_PARAM_TYPES[number]["value"];
-export interface PublicEventVisibilityRule { parameterId: string; equals: string }
+export interface PublicEventVisibilityRule { parameterId: string; equals: string; operator?: "==" | "!=" }
+export function isPublicEventVisibilityRule(value: unknown): value is PublicEventVisibilityRule {
+  if (!value || typeof value !== "object") return false;
+  const rule = value as Partial<PublicEventVisibilityRule>;
+  return typeof rule.parameterId === "string" && typeof rule.equals === "string"
+    && (rule.operator === undefined || rule.operator === "==" || rule.operator === "!=");
+}
 export interface PublicEventParameter { id: string; name: string; type: PublicEventParamType; defaultValue: string; reference?: string; visibleWhen?: PublicEventVisibilityRule[] }
 export interface PublicEventPreset { id: string; alias: string; name: string; requiresDuration: boolean; parameters: PublicEventParameter[] }
 export interface SystemPublicEventPreset extends PublicEventPreset { applicability?: Applicability }
@@ -25,6 +31,10 @@ export function createPublicEventPreset(): PublicEventPreset {
 }
 export function createPublicEventParameter(): PublicEventParameter {
   return { ...systemPresetConfig.publicEvents.newParameter, id: crypto.randomUUID() };
+}
+export function addPublicEventVisibilityRule(parameter: PublicEventParameter) {
+  // 首次赋值时就包含新规则，让同步保存监听器也能追踪这条规则的后续编辑。
+  parameter.visibleWhen = [...(parameter.visibleWhen ?? []), { parameterId: "", equals: "" }];
 }
 export function getPublicEventParameterDefault(type: PublicEventParamType): string {
   return type === "Bool" ? systemPresetConfig.publicEvents.parameterDefaultValues.Bool : systemPresetConfig.publicEvents.newParameter.defaultValue;
@@ -61,9 +71,11 @@ export function decodePublicEventPresets(raw: string): PublicEventPreset[] {
       if (!param || typeof param.id !== "string" || !param.id || paramIds.has(param.id) || typeof param.name !== "string" ||
           !PUBLIC_EVENT_PARAM_TYPES.some(type => type.value === param.type) || (param.defaultValue !== undefined && typeof param.defaultValue !== "string")) throw invalid();
       if (param.reference !== undefined && typeof param.reference !== "string") throw invalid();
-      if (param.visibleWhen !== undefined && (!Array.isArray(param.visibleWhen) || param.visibleWhen.some((rule: any) => !rule || typeof rule.parameterId !== "string" || typeof rule.equals !== "string"))) throw invalid();
+      if (param.visibleWhen !== undefined && (!Array.isArray(param.visibleWhen) || !param.visibleWhen.every(isPublicEventVisibilityRule))) throw invalid();
+      const visibleWhen = param.visibleWhen?.map(({ parameterId, equals, operator }: PublicEventVisibilityRule) =>
+        ({ parameterId, equals, ...(operator ? { operator } : {}) }));
       paramIds.add(param.id);
-      return { ...(param.visibleWhen ? { visibleWhen: param.visibleWhen.map((rule: PublicEventVisibilityRule) => ({ parameterId: rule.parameterId, equals: rule.equals })) } : {}), ...(param.reference ? { reference: param.reference } : {}), id: param.id, name: param.name, type: param.type,
+      return { ...(visibleWhen ? { visibleWhen } : {}), ...(param.reference ? { reference: param.reference } : {}), id: param.id, name: param.name, type: param.type,
         defaultValue: param.type === "Bool" && !param.defaultValue ? getPublicEventParameterDefault(param.type) : param.defaultValue ?? getPublicEventParameterDefault(param.type),
       };
     }) };

@@ -32,6 +32,15 @@ export const systemPresetConfig = {
       { id: "movement-walk", label: "行走", value: "0" },
       { id: "movement-run", label: "跑步", value: "1" },
       { id: "movement-sprint", label: "冲刺", value: "2" },
+      { id: "movement-cancel", label: "取消移动", value: "999" },
+    ],
+  },
+  seatPostures: {
+    newItem: { label: "", value: "" },
+    presets: [
+      { id: "seat-posture-normal", label: "普通坐姿", value: "0" },
+      { id: "seat-posture-high-stool", label: "高脚凳坐姿", value: "1" },
+      { id: "seat-posture-cancel", label: "取消坐姿", value: "999" },
     ],
   },
   customTables: {

@@ -4,7 +4,7 @@ import { useWorkspacePresets } from "./useWorkspacePresets";
 import { cloneStyleParameters, decodeStyleParameters, type StyleParameter } from "./styleParameters";
 export type { StyleParameter } from "./styleParameters";
 
-export type StylePresetCategory = "dialogueStyles" | "selectStyles" | "questStyles" | "walkTalkStyles" | "cameras" | "entityGetMethods" | "movementMethods";
+export type StylePresetCategory = "dialogueStyles" | "selectStyles" | "questStyles" | "walkTalkStyles" | "cameras" | "entityGetMethods" | "movementMethods" | "seatPostures";
 export interface StylePreset { id: string; label: string; value: string; showTitle?: boolean; parameters?: StyleParameter[] }
 export const stylePresetCategories: { key: StylePresetCategory; title: string }[] = [
   { key: "dialogueStyles", title: "对话类型" },
@@ -14,6 +14,7 @@ export const stylePresetCategories: { key: StylePresetCategory; title: string }[
   { key: "cameras", title: "相机" },
   { key: "entityGetMethods", title: "实体获取方式" },
   { key: "movementMethods", title: "移动方式" },
+  { key: "seatPostures", title: "坐点姿势" },
 ];
 
 export function supportsCustomStylePresets(category: StylePresetCategory) {
@@ -21,11 +22,11 @@ export function supportsCustomStylePresets(category: StylePresetCategory) {
 }
 
 export function supportsEditableSystemStylePresets(category: StylePresetCategory) {
-  return supportsCustomStylePresets(category) && category !== "movementMethods";
+  return supportsCustomStylePresets(category) && category !== "movementMethods" && category !== "seatPostures";
 }
 
 export function getStylePresetValueType(category: StylePresetCategory): "Int32" | "String" {
-  return category === "entityGetMethods" || category === "movementMethods" ? "Int32" : "String";
+  return category === "entityGetMethods" || category === "movementMethods" || category === "seatPostures" ? "Int32" : "String";
 }
 
 export function supportsStyleParameters(category: StylePresetCategory) {
