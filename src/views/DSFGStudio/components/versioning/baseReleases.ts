@@ -16,7 +16,13 @@ export const baseReleases: readonly BaseRelease[] = [
     internalVersion: "1.0.4",
     packageIds: [1],
   },
-
+  {
+    id: 3,
+    gameVersion: "7.3",
+    templateVersion: "2.2",
+    internalVersion: "1.2.0",
+    packageIds: [1],
+  },
 ];
 
 /** Existing workspaces without settings stay on the original 2.0 baseline. */
