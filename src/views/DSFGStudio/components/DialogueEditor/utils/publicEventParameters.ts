@@ -104,7 +104,8 @@ export function compilePublicEventArguments(eventName: string, parameters: unkno
     if (!parameter || typeof parameter.value !== "string") throw fail();
     const type = parameter.type as PublicEventParamType;
     if (!Object.prototype.hasOwnProperty.call(fields, type)) throw fail();
-    let value = isPublicEventArgumentVisible(parameter, parameters) ? parameter.value : type === "String" ? "" : type === "Bool" ? "False" : "0";
+    // 千星奇域会省略空字符串，隐藏的字符串参数也要用 "0" 保留位置。
+    let value = isPublicEventArgumentVisible(parameter, parameters) ? parameter.value : type === "Bool" ? "False" : "0";
     if (type !== "String") {
       value = value.trim();
       if (type === "Bool") {

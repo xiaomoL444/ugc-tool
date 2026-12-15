@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import StudioSelectField from "../../../StudioSelectField.vue";
+import { fillEmptyString } from "../../../stringInput";
 import { computed, inject, watchEffect, type Ref } from "vue";
 import type { SelectClip } from "../../types/DialogueNode";
 import { getSelectStyles } from "../../config/selectStyleRegistry";
@@ -63,7 +64,7 @@ function applySelectedStyle() {
       class="option-row"
     >
       <span>{{ index + 1 }}</span>
-      <input v-model="option.content" placeholder="Content" />
+      <input v-model="option.content" placeholder="Content" @blur="fillEmptyString(option.content, value => option.content = value)" />
       <SelectOptionIcon v-model="option.icon" :label="`选项 ${index + 1} 图标`" />
       <button
         type="button"

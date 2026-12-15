@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import StudioSelectField from "../../../StudioSelectField.vue";
+import { fillEmptyString } from "../../../stringInput";
 import { computed, inject, watchEffect, type Ref } from "vue";
 import { normalizeDialogueInput, sanitizeDialogueInput, preventDialogueLineBreak } from "../../utils/dialogueTextInput";
 import type { DialogueClip, DialogueAdvanceMode } from "../../types/DialogueNode";
@@ -64,7 +65,8 @@ function applySelectedStyle() {
       </StudioSelectField>
     </label>
     <label>说话人<input v-model="clip.speaker" /></label>
-    <label>台词内容<textarea v-model="content" rows="3" placeholder="换行请写 \n" @beforeinput="preventDialogueLineBreak" @input="sanitizeDialogueInput" /></label>
+    <label>台词内容<textarea v-model="content" rows="3" placeholder="换行请写 \n" @beforeinput="preventDialogueLineBreak" @input="sanitizeDialogueInput"
+      @blur="fillEmptyString(content, value => content = value)" /></label>
     <label>副标题<input v-model="clip.subtitle" /></label>
     <StyleParameterFields v-model="clip.nodeGraphEvent" :parameters="clip.parameterPreset?.parameters" label="对话参数" preset-label="对话类型" />
     <button v-if="changedParameters" class="apply-parameters" type="button" @click="applySelectedStyle">应用预设参数（恢复默认值）</button>

@@ -2,6 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 import type { TextPreviewLine } from "../utils/dialogueTextPreview";
 import type { DialogueTextEdit, DialogueTextField } from "../utils/dialogueTextEditing";
+import { fillEmptyString } from "../../stringInput";
 import { normalizeDialogueInput, sanitizeDialogueInput, preventDialogueLineBreak } from "../utils/dialogueTextInput";
 import { dialogueStyleShowsTitle, getDialogueStyles } from "../config/dialogueStyleRegistry";
 import DialogueStyleSelect from "./DialogueStyleSelect.vue";
@@ -71,7 +72,8 @@ function keydown(event: KeyboardEvent) {
           </template>
           <DialogueStyleSelect v-model="style" :options="dialogueStyles" />
         </div>
-        <textarea ref="textarea" v-model="content" rows="1" aria-label="台词" placeholder="输入对话，换行请写 \n" @beforeinput="preventDialogueLineBreak" @input="sanitizeDialogueInput($event); resize()" />
+        <textarea ref="textarea" v-model="content" rows="1" aria-label="台词" placeholder="输入对话，换行请写 \n" @beforeinput="preventDialogueLineBreak" @input="sanitizeDialogueInput($event); resize()"
+          @blur="fillEmptyString(content, value => content = value)" />
       </template>
       <button v-else class="add-dialogue" type="button" @click="emit('addDialogue')">＋ 为此段添加台词</button>
       <div v-if="line.clipCount > 0" class="line-clip-summary">

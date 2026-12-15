@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import StudioSelectField from "../../../StudioSelectField.vue";
+import { fillEmptyString } from "../../../stringInput";
 import EntityPresetValueInput from "../../../EntityPresetEditor/EntityPresetValueInput.vue";
 import { computed, ref } from "vue";
 import { useWorkspaceSettings } from "../../../useWorkspaceSettings";
@@ -55,6 +56,10 @@ function updateNumber(event: Event) {
 
 function updateText(event: Event) {
   emit("update:modelValue", (event.target as HTMLInputElement).value);
+}
+
+function finishText(event: Event) {
+  fillEmptyString((event.target as HTMLInputElement | HTMLTextAreaElement).value, text => emit("update:modelValue", text));
 }
 
 function updateBoolean(event: Event) {
@@ -222,12 +227,12 @@ function moveItem(index: number, offset: number) {
         </option>
         <option v-for="(option, index) in property.options" :key="index" :value="index">{{ option.label }}</option>
       </StudioSelectField>
-      <textarea v-else-if="property.type === 'text'" :value="String(value ?? '')" rows="2" @input="updateText" />
+      <textarea v-else-if="property.type === 'text'" :value="String(value ?? '')" rows="2" @input="updateText" @blur="finishText" />
       <EntityPresetValueInput v-else-if="property.entityPresetField" :field="property.entityPresetField"
         :label="property.label" :model-value="String(value ?? '')"
         :empty-value="property.entityPresetField === 'guid' ? String(property.defaultValue) : undefined"
         @update:model-value="emit('update:modelValue', $event)" />
-      <input v-else :value="String(value ?? '')" @input="updateText" />
+      <input v-else :value="String(value ?? '')" @input="updateText" @blur="finishText" />
     </label>
   </div>
 </template>

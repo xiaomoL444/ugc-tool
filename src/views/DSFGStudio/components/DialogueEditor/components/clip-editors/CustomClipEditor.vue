@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import TypedValueInput from "../../../TypedValueInput.vue";
 import type { PerformanceClip } from "../../types/DialogueNode";
 import { createClipComponent } from "../../config/clipComponentRegistry";
 const props = defineProps<{ clip: PerformanceClip }>();
@@ -18,7 +19,7 @@ const triggerValue = computed({
 </script>
 <template>
   <label class="custom-trigger-field">自定义触发字符串
-    <input v-model="triggerValue" type="text" aria-label="自定义触发字符串" placeholder="输入触发参数" />
+    <TypedValueInput v-model="triggerValue" value-type="String" aria-label="自定义触发字符串" placeholder="输入触发参数" />
   </label>
 </template>
 <style scoped>

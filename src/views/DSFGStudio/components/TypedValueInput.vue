@@ -3,6 +3,7 @@ import { computed, ref, watch, watchEffect } from "vue";
 import type { PublicEventParamType } from "./EntityPresetEditor/publicEventPresets";
 import { getPublicEventParameterDefault } from "./EntityPresetEditor/publicEventPresets";
 import { getTypedValueError, isTypedValueDraft } from "./typedValueInput";
+import { fillEmptyString } from "./stringInput";
 import StudioSelectField from "./StudioSelectField.vue";
 
 const props = withDefaults(defineProps<{ modelValue?: string; valueType: PublicEventParamType; emptyValue?: string }>(), { modelValue: "" });
@@ -15,6 +16,11 @@ watch(() => props.modelValue, value => { acceptedValue.value = value; }, { flush
 const error = computed(() => checked.value || props.valueType === "Bool" ? getTypedValueError(props.valueType, acceptedValue.value) : "");
 watchEffect(() => { input.value?.setCustomValidity?.(error.value); }, { flush: "post" });
 
+function acceptValue(value: string) {
+  acceptedValue.value = value;
+  emit("update:modelValue", value);
+}
+
 function updateValue(event: Event) {
   if (composing.value || (event as InputEvent).isComposing) return;
   const element = event.target as HTMLInputElement;
@@ -26,16 +32,19 @@ function updateValue(event: Event) {
     element.value = props.emptyValue;
     element.setSelectionRange(0, element.value.length);
   }
-  if (element.value !== acceptedValue.value) {
-    acceptedValue.value = element.value;
-    emit("update:modelValue", element.value);
+  if (element.value !== acceptedValue.value) acceptValue(element.value);
+}
+
+function finishInput() {
+  checked.value = true;
+  if (props.valueType === "String" && !composing.value) {
+    fillEmptyString(acceptedValue.value, acceptValue);
   }
 }
 
 function selectBoolean(value: string) {
-  acceptedValue.value = value;
   checked.value = true;
-  emit("update:modelValue", value);
+  acceptValue(value);
 }
 watch(() => props.valueType === "Bool" && props.modelValue === "", (empty: boolean) => {
   if (empty) selectBoolean(getPublicEventParameterDefault("Bool"));
@@ -67,7 +76,7 @@ function compositionEnd(event: CompositionEvent) {
   <input v-else ref="input" :value="modelValue" type="text"
     :inputmode="valueType === 'String' ? 'text' : valueType === 'Float' ? 'decimal' : 'numeric'"
     :aria-invalid="error ? 'true' : undefined" :title="error || undefined"
-    @beforeinput="beforeInput" @input="updateValue" @focus="checked = false" @blur="checked = true"
+    @beforeinput="beforeInput" @input="updateValue" @focus="checked = false" @blur="finishInput"
     @compositionstart="composing = true" @compositionend="compositionEnd" />
 </template>
 
