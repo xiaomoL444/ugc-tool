@@ -56,7 +56,7 @@ DSFG 1.0.4 新增的 31 个系统技能动画归入扩展包 ID 1“7.2技能动
 
 系统内置“玩家传送”（`NOLOC_PlayerTeleport`），入参按设置位置、位置 X、位置 Y、位置 Z、设置旋转、旋转 Y 排列。两个开关均为 Bool，默认 `False`，分别写入 `boolParams[0]`、`boolParams[1]`；设置位置为 `True` 时显示位置 XYZ，设置旋转为 `True` 时显示旋转 Y。四个数值均为 Float，默认值为 0，仍按位置 X、位置 Y、位置 Z、旋转 Y 的顺序写入 `floatParams[0..3]`，关闭开关时以 0 占位并保留工程中的原值。
 
-公共事件的每条显示条件可选择「等于」或「不等于」，多个条件全部满足时才显示参数。新条件和旧工程默认使用「等于」。例如，将 X 轴和 Z 轴的显示条件分别设为「方式 不等于 999」，选择「取消移动」时就会隐藏这两个参数。
+公共事件的每条显示条件可选择「等于」或「不等于」，多个条件全部满足时才显示参数。新条件和旧工程默认使用「等于」。「玩家移动到指定位置」的 X 轴和 Z 轴已设为「方式 不等于 999」。选择「取消移动」时隐藏这两个参数，导出时两个坐标都写入 0，切回其他移动方式后恢复原坐标。
 
 `visibleWhen` 中每条规则用 `parameterId` 引用来源参数，`equals` 保存匹配值，`operator` 可取 `==` 或 `!=`，省略时按 `==` 处理。更名或重排不影响引用，删除来源后保持字段显示以便修正。预设成功保存或对话重新打开后，按已保存的预设 ID、参数 ID 和类型同步现有 Clip 的条件，包括未打开参数面板的片段。新增、修改和删除条件均生效。事件名、参数值、来源和结构仍保留原快照。预设缺失或被引用的参数 ID／类型不匹配时保留原条件，旧 Int32 控制参数不套用新 Bool 条件。
 
@@ -77,6 +77,8 @@ Bool 参数写入 ActionClip 末尾的 `boolParams`（BoolList），各项必须
 公共事件的原有 9 个系统代号追加 `（v7.1）`，实际事件名保持不变。新增“玩家朝向实体（v7.2）”（`NOLOC_PlayerLookForward`），在系统种子声明 `applicability.baseVersionRanges: [{ min: { releaseId: 2, inclusive: true } }]`，三种文件类型均从原神 7.2 / 模版 2.1 / 内部版本 1.0.4 起可选。`usePublicEventPresets` 以 `visibleSystemPresets` 过滤卡片与词条，以 `availablePresets` 过滤 Timeline 和事件名候选；完整数据用于保存和历史，隐藏不会删除覆盖或改写已有片段。
 
 “设置实体预设状态（v7.3）”（`NOLOC_SetPresetStatus`）从基准 ID 3 起可选。实体获取方式默认 0，显示引用 `entities.guid` 的 GUID；方式 1 显示引用 `entities.entityQuery` 的 String。预设状态索引和预设状态值均为手填整数，默认 0。三个整数按实体获取方式、状态索引、状态值的顺序写入 `intParams[0..2]`，GUID 写入 `guidParams[0]`，String 写入 `stringParams[1]`。Clip 边缘默认不可拖拽。
+
+“玩家坐点坐下（v7.3）”（`NOLOC_PlayerSit`）从基准 ID 3 起可选，Clip 边缘默认不可拖拽。坐姿引用 `seatPostures.value`，默认普通坐姿（0）。普通坐姿和高脚凳坐姿均可按实体获取类型选择 GUID（0，默认）或键名（1），只显示对应输入框。GUID 和键名默认均为 `0`，坐点挂接点默认 `GI_RootNode`。选择取消坐姿（999）时仅显示坐姿。坐姿和获取类型依次写入 `intParams[0..1]`，GUID 写入 `guidParams[0]`，键名和挂接点依次写入 `stringParams[1..2]`。
 
 “玩家朝向实体”包含 4 个参数：Bool“是否是朝向说话人”默认 `True`；Int32“实体获取方式”引用 `entityGetMethods.value`，仅在前者为 `False` 时显示；手填 Guid“GUID”仅在前者为 `False` 且方式为 0 时显示；手填 String“String”仅在前者为 `False` 且方式为 1 时显示。后三项默认空字符串。导出沿用 `boolParams[0]`、`intParams[0]`、`guidParams[0]`、`stringParams[1]`，`stringParams[0]` 保持实际事件名，不带版本标记。
 

@@ -7,6 +7,7 @@ import type { StyleParameter } from "./styleParameters";
 import type { Applicability } from "../workspaceFeatures";
 
 const sinceBaseRelease2: Applicability = { baseVersionRanges: [{ min: { releaseId: 2, inclusive: true } }] };
+const sinceBaseRelease3: Applicability = { baseVersionRanges: [{ min: { releaseId: 3, inclusive: true } }] };
 const requiresSkillAnimation72Package: Applicability = { requiredPackageIds: [1] };
 
 /**
@@ -120,8 +121,10 @@ export const systemPresetConfig = {
       requiresDuration: false,
       parameters: [
         { id: "public-player-move-to-point-method", name: "方式", type: "Int32", reference: "movementMethods.value", defaultValue: "0" },
-        { id: "public-player-move-to-point-x", name: "X轴", type: "Float", defaultValue: "0" },
-        { id: "public-player-move-to-point-z", name: "Z轴", type: "Float", defaultValue: "0" },
+        { id: "public-player-move-to-point-x", name: "X轴", type: "Float", defaultValue: "0",
+          visibleWhen: [{ parameterId: "public-player-move-to-point-method", operator: "!=", equals: "999" }] },
+        { id: "public-player-move-to-point-z", name: "Z轴", type: "Float", defaultValue: "0",
+          visibleWhen: [{ parameterId: "public-player-move-to-point-method", operator: "!=", equals: "999" }] },
       ],
     }, {
       id: "public-simple-black-screen",
@@ -202,7 +205,7 @@ export const systemPresetConfig = {
       alias: "设置实体预设状态（v7.3）",
       name: "NOLOC_SetPresetStatus",
       requiresDuration: false,
-      applicability: { baseVersionRanges: [{ min: { releaseId: 3, inclusive: true } }] },
+      applicability: sinceBaseRelease3,
       parameters: [
         { id: "public-set-preset-status-method", name: "实体获取方式", type: "Int32", reference: "entityGetMethods.value", defaultValue: "0" },
         { id: "public-set-preset-status-guid", name: "GUID", type: "Guid", reference: "entities.guid", defaultValue: "0",
@@ -211,6 +214,23 @@ export const systemPresetConfig = {
           visibleWhen: [{ parameterId: "public-set-preset-status-method", equals: "1" }] },
         { id: "public-set-preset-status-index", name: "预设状态索引", type: "Int32", defaultValue: "0" },
         { id: "public-set-preset-status-value", name: "预设状态值", type: "Int32", defaultValue: "0" },
+      ],
+    }, {
+      id: "public-player-sit",
+      alias: "玩家坐点坐下（v7.3）",
+      name: "NOLOC_PlayerSit",
+      requiresDuration: false,
+      applicability: sinceBaseRelease3,
+      parameters: [
+        { id: "public-player-sit-posture", name: "坐姿", type: "Int32", reference: "seatPostures.value", defaultValue: "0" },
+        { id: "public-player-sit-method", name: "坐点实体获取类型", type: "Int32", reference: "entityGetMethods.value", defaultValue: "0",
+          visibleWhen: [{ parameterId: "public-player-sit-posture", operator: "!=", equals: "999" }] },
+        { id: "public-player-sit-guid", name: "坐点实体GUID", type: "Guid", defaultValue: "0",
+          visibleWhen: [{ parameterId: "public-player-sit-posture", operator: "!=", equals: "999" }, { parameterId: "public-player-sit-method", equals: "0" }] },
+        { id: "public-player-sit-key", name: "坐点实体键名", type: "String", defaultValue: "0",
+          visibleWhen: [{ parameterId: "public-player-sit-posture", operator: "!=", equals: "999" }, { parameterId: "public-player-sit-method", equals: "1" }] },
+        { id: "public-player-sit-attachment", name: "坐点挂接点", type: "String", defaultValue: "GI_RootNode",
+          visibleWhen: [{ parameterId: "public-player-sit-posture", operator: "!=", equals: "999" }] },
       ],
     }] as SystemPublicEventPreset[],
   },
