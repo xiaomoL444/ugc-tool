@@ -29,7 +29,7 @@
           "descriptionKey": "app.bgmPlayerDescription",
           "icon": "♫",
           "previewImages": [],
-          "badge": ""
+          "badge": "v7.3 Update"
         },
         {
           "id": "sound",
@@ -41,7 +41,7 @@
           "descriptionKey": "app.soundEffectPlayerDescription",
           "icon": "≋",
           "previewImages": [],
-          "badge": ""
+          "badge": "v7.3 Update"
         },
         {
           "id": "effect",
@@ -53,7 +53,7 @@
           "descriptionKey": "app.effectPlayerDescription",
           "icon": "✦",
           "previewImages": [],
-          "badge": "v7.2 Update"
+          "badge": ""
         },
         {
           "id": "customImages",
@@ -63,7 +63,8 @@
           "titleKey": "customImageViewer.ui.title",
           "description": "按分类浏览 UI 图片，对比原图与横纵拉伸效果",
           "descriptionKey": "customImageViewer.ui.description",
-          "icon": "▧"
+          "icon": "▧",
+          "badge": "v7.3 Update"
         },
         {
           "id": "animation",
