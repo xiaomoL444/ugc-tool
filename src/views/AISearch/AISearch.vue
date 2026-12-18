@@ -181,7 +181,7 @@ const agentTools = [
     agent: 'Codex',
     icon: new URL('./codex-icon.png', import.meta.url).href,
     name: 'ugc-asset-search',
-    filename: 'ugc-asset-search-codex-plugin.zip',
+    // filename: 'ugc-asset-search-codex-plugin.zip',
     githubUrl: 'https://github.com/xiaomoL444/ugc-asset-search-codex-skill',
   },
   {
@@ -195,7 +195,7 @@ const agentTools = [
     agent: 'Antigravity',
     icon: new URL('./antigravity-icon.png', import.meta.url).href,
     name: 'ugc-asset-search',
-    filename: 'ugc-asset-search-antigravity-plugin.zip',
+    // filename: 'ugc-asset-search-antigravity-plugin.zip',
     githubUrl: 'https://github.com/xiaomoL444/ugc-asset-search-antigravity-plugin',
   },
 ]
