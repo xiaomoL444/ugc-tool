@@ -123,6 +123,14 @@
             "param_type" : "Bool",
             "value" : "True"
          }
+      },
+      {
+         "key" : "traceQuestIds",
+         "param_type" : "Int32List",
+         "value" : {
+            "param_type" : "Int32List",
+            "value" : []
+         }
       }
    ]
 }

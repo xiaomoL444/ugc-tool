@@ -83,7 +83,10 @@ export const systemPresetConfig = {
   },
   entities: {
     newItem: { name: "", talker: "", subtitle: "", guid: "", entityQuery: "" },
-    presets: [{ id: "system-player-self", name: "玩家自身", talker: "{1:ps.NICKNAME}", subtitle: "", guid: "1086324738", entityQuery: "" }] as EntityPreset[],
+    presets: [
+      { id: "system-player-self", name: "玩家自身", talker: "{1:ps.NICKNAME}", subtitle: "", guid: "1086324738", entityQuery: "@Self" },
+      { id: "system-perform-trigger", name: "对话触发实体", talker: "", subtitle: "", guid: "", entityQuery: "@PerformTrigger" },
+    ] as EntityPreset[],
   },
   publicEvents: {
     newItem: { alias: "", name: "", requiresDuration: false, parameters: [] as PublicEventParameter[] },

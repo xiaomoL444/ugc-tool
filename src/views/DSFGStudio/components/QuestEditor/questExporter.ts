@@ -98,6 +98,11 @@ export function exportQuestVariables(project: QuestProject): QuestVariableExport
     value.value["questProgress"].setValue(String(sub.questProgress));
     value.value["showGuide"].setValue(sub.showGuide ? "True" : "False");
     value.value["showEffect"].setValue(sub.showEffect ? "True" : "False");
+    value.value["traceQuestIds"].setValue(sub.traceQuestIds.map(String));
+    const missingTraceIds = sub.traceQuestIds.filter(id => !subIds.has(id));
+    if (missingTraceIds.length) {
+      warnings.push(`子任务 ${sub.id}「${sub.title}」的关联子任务（ID ${missingTraceIds.join("、")}）在当前文件中不存在，仍保留原 ID，请确认。`);
+    }
     if (sub.failureQuestId === null) {
       warnings.push(`子任务 ${sub.id}「${sub.title}」的失败回溯任务为空，将按 -1 导出，请确认。`);
     } else if (sub.failureQuestId !== -1 && !subIds.has(sub.failureQuestId)) {

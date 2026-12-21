@@ -22,7 +22,7 @@ const inspectorSection = ref("basic");
 const inspectorSections = [
   { key: "basic", label: "基本信息", hint: "标题、描述与归属" },
   { key: "location", label: "区域与调查", hint: "一级区域、调查点与范围" },
-  { key: "flow", label: "任务流转", hint: "后续任务与完成条件" },
+  { key: "flow", label: "任务流转", hint: "关联、后续与完成条件" },
 ];
 const treeScroll = ref<HTMLElement>();
 const inspector = ref<HTMLElement>();
@@ -49,18 +49,21 @@ const subGroups = computed(() => {
   }
   return groups;
 });
-const referenceOptions = computed<TreeSelectOption[]>(() => {
+function buildReferenceOptions(excludeId?: number): TreeSelectOption[] {
   const roots: TreeSelectOption[] = props.project.chapters.map(chapter => ({
     key: `chapter:${chapter.id}`, label: `章节 · ${chapter.title || '未命名章节'} #${chapter.id}`, children: [],
   }));
   const chapterOptions = new Map(roots.map(option => [option.key, option]));
   const unassigned: TreeSelectOption = { key: "unassigned", label: "直属主任务", children: [] };
   for (const main of props.project.mainQuests) {
+    const children = subGroups.value.get(main.id) ?? [];
+    const choices = excludeId === undefined ? children : children.filter(sub => sub.id !== excludeId);
+    if (excludeId !== undefined && !choices.length) continue;
     const chapter = main.chapterId === null ? undefined : chaptersById.value.get(main.chapterId);
     const path = `${chapter?.title ?? '直属主任务'} / ${main.title}`;
     const option: TreeSelectOption = {
       key: `main:${main.id}`, label: `主任务 · ${main.title || '未命名主任务'} #${main.id}`,
-      children: (subGroups.value.get(main.id) ?? []).map(sub => ({
+      children: choices.map(sub => ({
         key: sub.id, label: `${sub.title || '未命名子任务'} #${sub.id}`,
         searchText: `${path} / ${sub.title} ${sub.id}`,
       })),
@@ -69,8 +72,32 @@ const referenceOptions = computed<TreeSelectOption[]>(() => {
     parent.children!.push(option);
   }
   if (unassigned.children!.length) roots.push(unassigned);
-  return roots;
+  return excludeId === undefined ? roots : roots.filter(root => root.children?.length);
+}
+const referenceOptions = computed(() => buildReferenceOptions());
+const otherQuestOptions = computed(() => buildReferenceOptions(selectedSub.value?.id));
+const traceOptions = computed(() => {
+  // 树选择器只显示选项中存在的标签，让导入的异常引用也可见、可移除。
+  const sub = selectedSub.value;
+  const options = otherQuestOptions.value;
+  if (!sub) return options;
+  const extra = sub.traceQuestIds.filter(id => id === sub.id || !subsById.value.has(id));
+  if (!extra.length) return options;
+  return options.concat([...new Set(extra)].map(id => ({
+    key: id, label: `${id === sub.id ? "当前子任务" : "未找到子任务"} #${id}`,
+  })));
 });
+
+function chooseTraceQuests(ids: number[]) {
+  const sub = selectedSub.value;
+  if (!sub) return;
+  const unique = [...new Set(ids)];
+  if (unique.length > 100) {
+    toast.warning("最多关联 100 个子任务");
+    return;
+  }
+  sub.traceQuestIds = unique.filter(id => (id !== sub.id && subsById.value.has(id)) || sub.traceQuestIds.includes(id));
+}
 
 function chooseNextQuest(value: number | null, index?: number) {
   const sub = selectedSub.value;
@@ -346,18 +373,18 @@ function removeSelected() {
     selection.value = null;
   } else if (target.kind === "main") {
     const count = subGroups.value.get(target.id)?.length ?? 0;
-    if (!confirm(`删除主任务「${item.title}」及其 ${count} 个子任务？\n此操作会同时移除这些任务的数据，其他子任务指向它们的后续任务和失败回溯引用将置空，后续任务列表保留位置。`)) return;
+    if (!confirm(`删除主任务「${item.title}」及其 ${count} 个子任务？\n其他子任务与它们的关联将移除。后续任务和失败回溯引用将置空，后续任务列表保留位置。`)) return;
     const removedIds = new Set(props.project.subQuests.filter((sub) => sub.mainQuestId === target.id).map((sub) => sub.id));
     clearedReferenceCount = removeQuestSubQuests(props.project, removedIds).clearedReferenceCount;
     props.project.mainQuests = props.project.mainQuests.filter((main) => main.id !== target.id);
     selection.value = null;
   } else {
-    if (!confirm(`删除子任务「${item.title}」（ID ${target.id}）？\n其他子任务指向它的后续任务和失败回溯引用将置空，后续任务列表保留位置。`)) return;
+    if (!confirm(`删除子任务「${item.title}」（ID ${target.id}）？\n其他子任务与它的关联将移除。后续任务和失败回溯引用将置空，后续任务列表保留位置。`)) return;
     const parentId = selectedSub.value?.mainQuestId;
     clearedReferenceCount = removeQuestSubQuests(props.project, new Set([target.id])).clearedReferenceCount;
     selection.value = parentId === undefined ? null : { kind: "main", id: parentId };
   }
-  toast.success(`已删除${({ chapter: "章节", main: "主任务", sub: "子任务" })[target.kind]}${clearedReferenceCount ? `，已将 ${clearedReferenceCount} 项任务引用置空` : ""}`);
+  toast.success(`已删除${({ chapter: "章节", main: "主任务", sub: "子任务" })[target.kind]}${clearedReferenceCount ? `，已清理 ${clearedReferenceCount} 项任务引用` : ""}`);
 }
 
 function changeSubPage(row: TreeRow, offset: number) {
@@ -490,7 +517,15 @@ function editFlowTask(id: number) {
             <div class="position-editor"><ClipPropertyEditor :property="pointProperty" :model-value="selectedSub.investigationPoint" @update:model-value="updatePoint" /></div>
             <label class="quest-field"><span>调查范围 <code>investigationRange</code></span><input type="number" aria-label="调查范围" :value="selectedSub.investigationRange" step="any" @input="updateRange" /><small>保留结构体默认值 -1；可填写所需范围。</small></label>
             </section>
-            <div v-show="inspectorSection === 'flow'" class="flow-section">
+            <div v-if="inspectorSection === 'flow'" class="flow-section">
+            <section class="form-card trace-quests" aria-label="关联子任务">
+              <header><h3>关联子任务 <code>traceQuestIds · Int32List</code></h3><small>{{ selectedSub.traceQuestIds.length }}/100</small></header>
+              <QuestReferenceSelect :key="selectedSub.id" :options="traceOptions" :ids="selectedSub.traceQuestIds"
+                label="选择关联子任务" placeholder="按名称或 ID 搜索其他子任务（可多选）"
+                :disabled="!traceOptions.length" @update:ids="chooseTraceQuests" />
+              <small v-if="!otherQuestOptions.length">请先创建其他子任务。</small>
+              <small v-else>关联子任务不会改变后续任务的执行顺序。</small>
+            </section>
             <section class="next-quests" aria-label="后续任务">
               <header><h3>后续任务 <code>nextQuestIds · Int32List</code></h3><small>{{ selectedSub.nextQuestIds.length }}/100</small></header>
               <p>当前任务结束后，按以下顺序衔接后续任务。</p>
@@ -603,7 +638,7 @@ code { color: #7a8ca2; font-family: inherit; font-size: 11px; }
 .quest-field { display: flex; flex-direction: column; gap: 7px; margin-top: 17px; }
 .quest-field > span { color: #475569; font-size: 12px; }
 .quest-field code, .hidden-field code { margin-left: 5px; }
-.quest-field > span > code, .next-quests h3 > code { display: none; }
+.quest-field > span > code, .flow-section h3 > code { display: none; }
 .quest-field > textarea { min-height: 90px; resize: vertical; line-height: 1.6; }
 .quest-field small { font-size: 11px; color: #64748b; line-height: 1.6; }
 .position-editor { margin-top: 20px; --timeline-text: #1e293b; --timeline-muted: #334155; --timeline-subtle: #64748b; --timeline-field: #fff; --timeline-border: #cbd5e1; --timeline-accent: #93b4e1; }
@@ -619,9 +654,10 @@ code { color: #7a8ca2; font-family: inherit; font-size: 11px; }
 .hidden-field input:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .hidden-field input, .hidden-field input::before { transition: none; } }
 .next-quests { margin-top: 0; padding: 20px; border: 1px solid #dbe3ed; border-radius: 12px; background: #fff; }
-.next-quests header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.next-quests h3 { margin: 0; font-size: 13px; }
-.next-quests p, .next-quests small { color: #7b8ba1; font-size: 11px; line-height: 1.7; }
+.trace-quests { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.flow-section header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.flow-section header h3 { margin: 0; font-size: 13px; }
+.trace-quests small, .next-quests p, .next-quests small { color: #7b8ba1; font-size: 11px; line-height: 1.7; }
 .next-quests ol { list-style: none; padding: 0; margin: 12px 0; }
 .next-quests li { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 12px; border: 1px solid #e3e9f2; border-radius: 8px; background: #f8fafc; flex-wrap: wrap; }
 .next-quest-order { width: 18px; color: #94a3b8; font-size: 11px; }

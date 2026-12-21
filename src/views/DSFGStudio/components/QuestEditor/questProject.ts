@@ -67,14 +67,14 @@ export function createQuestSub(project: QuestProject, mainQuestId: number): Ques
     // 分桶规则仍为 floor(id / 100)，因此不能分配会落入第 101 桶的 10000。
     id: allocateId(project.subQuests, 10000, "子任务", 9999), mainQuestId, title: "新子任务",
     description: "", unitState: "0", investigationPoint: "0,0,0",
-    investigationRange: -1, hidden: false, nextQuestIds: [],
+    investigationRange: -1, hidden: false, nextQuestIds: [], traceQuestIds: [],
     ...DEFAULT_QUEST_SUB_FIELDS,
   };
   project.subQuests.push(sub);
   return sub;
 }
 
-/** 删除实际存在的子任务并清空剩余任务中的引用，保留引用位置及其他任务的 ID。 */
+/** 删除实际存在的子任务，解除关联并保留后续任务的位置。 */
 export function removeQuestSubQuests(project: QuestProject, ids: ReadonlySet<number>): {
   removedCount: number; clearedReferenceCount: number;
 } {
@@ -83,6 +83,11 @@ export function removeQuestSubQuests(project: QuestProject, ids: ReadonlySet<num
   const remaining = project.subQuests.filter((sub) => !removedIds.has(sub.id));
   let clearedReferenceCount = 0;
   for (const sub of remaining) {
+    const kept = sub.traceQuestIds.filter(id => !removedIds.has(id));
+    if (kept.length !== sub.traceQuestIds.length) {
+      clearedReferenceCount += sub.traceQuestIds.length - kept.length;
+      sub.traceQuestIds = kept;
+    }
     sub.nextQuestIds.forEach((id, index) => {
       if (id !== null && removedIds.has(id)) {
         sub.nextQuestIds[index] = null;
@@ -129,6 +134,7 @@ export function decodeQuestProject(raw: string): QuestProject {
         sub.investigationPoint = sub.investigationPoint.vector3;
       }
       if (!Object.prototype.hasOwnProperty.call(sub, "nextQuestIds")) sub.nextQuestIds = [];
+      if (!Object.prototype.hasOwnProperty.call(sub, "traceQuestIds")) sub.traceQuestIds = [];
       for (const key of Object.keys(DEFAULT_QUEST_SUB_FIELDS) as Array<keyof typeof DEFAULT_QUEST_SUB_FIELDS>) {
         if (!Object.prototype.hasOwnProperty.call(sub, key)) Object.assign(sub, { [key]: DEFAULT_QUEST_SUB_FIELDS[key] });
       }
@@ -216,6 +222,9 @@ export function validateQuestProject(project: QuestProject, options: QuestValida
     if (!int32(sub.questProgress)) errors.push(`${label}任务进度必须是 Int32 整数。`);
     if (!Array.isArray(sub.nextQuestIds) || sub.nextQuestIds.length > 100 || sub.nextQuestIds.some((id) => id !== null && !int32(id))) {
       errors.push(`${label}后续任务必须是最多 100 项的 Int32 整数或空值列表。`);
+    }
+    if (!Array.isArray(sub.traceQuestIds) || sub.traceQuestIds.length > 100 || sub.traceQuestIds.some(id => !int32(id))) {
+      errors.push(`${label}关联子任务必须是最多 100 项的 Int32 整数列表。`);
     }
     if (!int32(sub.belondPrimaryId)) errors.push(`${label}所属一级区域 ID 必须是 Int32 整数。`);
     if (typeof sub.investigationPoint !== "string" || (!options.allowDraftValues && !vector3(sub.investigationPoint))) errors.push(`${label}调查点必须是三个逗号分隔的有限数值。`);
