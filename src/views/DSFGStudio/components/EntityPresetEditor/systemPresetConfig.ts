@@ -230,7 +230,7 @@ export const systemPresetConfig = {
           visibleWhen: [{ parameterId: "public-player-sit-posture", operator: "!=", equals: "999" }] },
         { id: "public-player-sit-guid", name: "坐点实体GUID", type: "Guid", defaultValue: "0",
           visibleWhen: [{ parameterId: "public-player-sit-posture", operator: "!=", equals: "999" }, { parameterId: "public-player-sit-method", equals: "0" }] },
-        { id: "public-player-sit-key", name: "坐点实体键名", type: "String", defaultValue: "0",
+        { id: "public-player-sit-key", name: "坐点实体键名", type: "String", reference: "entities.entityQuery", defaultValue: "0",
           visibleWhen: [{ parameterId: "public-player-sit-posture", operator: "!=", equals: "999" }, { parameterId: "public-player-sit-method", equals: "1" }] },
         { id: "public-player-sit-attachment", name: "坐点挂接点", type: "String", defaultValue: "GI_RootNode",
           visibleWhen: [{ parameterId: "public-player-sit-posture", operator: "!=", equals: "999" }] },
