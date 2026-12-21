@@ -29,11 +29,9 @@
                 </div>
                 <DurationFilter v-model="durationRange" :max-duration="maxSoundDuration"
                   :disabled="dataLoading || dataLoadError" />
-                <select v-model="selectedVersion" class="version-filter"
-                  :aria-label="t('soundEffectPlayer.ui.versionFilter')" :disabled="dataLoading || dataLoadError">
-                  <option value="">{{ t('soundEffectPlayer.ui.allVersions') }}</option>
-                  <option v-for="version in availableVersions" :key="version" :value="version">{{ version }}</option>
-                </select>
+                <DropdownSelect v-model="selectedVersion" class="version-filter"
+                  :label="t('soundEffectPlayer.ui.versionFilter')" :options="versionOptions"
+                  :disabled="dataLoading || dataLoadError" />
               </div>
 
               <VVirtualList v-if="libraryRows.length" ref="libraryListRef" :items="libraryRows" :item-size="96"
@@ -239,22 +237,8 @@
 }
 
 .version-filter {
-  box-sizing: border-box;
-  height: 38px;
-  max-width: 100%;
+  --dropdown-height: 38px;
   margin-left: auto;
-  padding: 0 8px;
-  border: 1px solid rgba(106, 90, 205, 0.2);
-  border-radius: 8px;
-  background: #f1f1ff;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.version-filter:focus-visible {
-  outline: 2px solid #0ea2e5;
-  outline-offset: 2px;
 }
 
 .category-controls {
@@ -514,6 +498,7 @@ import SplitterPanel from "primevue/splitterpanel";
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import AudioWaveform from "./AudioWaveform.vue";
 import DurationFilter from "./DurationFilter.vue";
+import DropdownSelect from "@/components/DropdownSelect.vue";
 import type { DurationRange } from "./types/DurationRange";
 import { Clipboard } from "@/utils/clipboard";
 
@@ -558,10 +543,12 @@ function parseSoundDuration(value: unknown): number | null {
 const maxSoundDuration = computed(() => soundData.value.data.reduce(
   (maximum, item) => Math.max(maximum, parseSoundDuration(item.duration) ?? 0), 0,
 ));
-const availableVersions = computed(() =>
-  [...new Set(soundData.value.data.flatMap((item) => item.giVersion ? [item.giVersion] : []))]
-    .sort((left, right) => right.localeCompare(left, "en", { numeric: true })),
-);
+const versionOptions = computed(() => [
+  { value: "", label: t("soundEffectPlayer.ui.allVersions") },
+  ...[...new Set(soundData.value.data.flatMap(item => item.giVersion ? [item.giVersion] : []))]
+    .sort((left, right) => right.localeCompare(left, "en", { numeric: true }))
+    .map(value => ({ value, label: value })),
+]);
 const dataLoading = ref(true);
 const dataLoadError = ref(false);
 
