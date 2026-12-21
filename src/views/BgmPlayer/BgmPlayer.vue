@@ -24,11 +24,9 @@
                                     <span class="category-count">{{ group.songs.length }}</span>
                                 </button>
                             </div>
-                            <select v-model="selectedVersion" class="version-filter"
-                                :aria-label="t('bgmPlayer.ui.versionFilter')" :disabled="loading || loadError">
-                                <option value="">{{ t('bgmPlayer.ui.allVersions') }}</option>
-                                <option v-for="version in availableVersions" :key="version" :value="version">{{ version }}</option>
-                            </select>
+                            <DropdownSelect v-model="selectedVersion" class="version-filter"
+                                :label="t('bgmPlayer.ui.versionFilter')" :options="versionOptions"
+                                :disabled="loading || loadError" />
                         </div>
                         <div ref="songListRef" class="song-list-scroll">
                             <div v-if="loading" class="status-panel" role="status">{{ t('bgmPlayer.ui.loadingMusic') }}</div>
@@ -40,9 +38,9 @@
                             <div v-else-if="expandedGroups.length === 0" class="collapsed-hint">{{ t('bgmPlayer.ui.collapsedHint') }}</div>
                             <div v-else class="song-groups">
                                 <section v-for="group in expandedGroups" :id="`bgm-category-${group.category}`"
-                                    :key="group.category" class="song-group" :class="`category-${group.category}`"
+                                    :key="group.category" class="song-group asset-group-frame" :class="`category-${group.category}`"
                                     :aria-label="categoryName(group.category)">
-                                    <h3 class="song-group-label">{{ categoryName(group.category) }}</h3>
+                                    <h3 class="song-group-label asset-group-label">{{ categoryName(group.category) }}</h3>
                                     <ListButton v-for="item in group.songs" :key="item.id"
                                         :data-bgm-id="item.id" :aria-current="item.id === selectedItem?.id ? 'true' : undefined"
                                         :is-selected="item.id == selectedItem?.id" v-on:update:selected="OnSelect(item)">
@@ -87,6 +85,8 @@
     </Splitter>
 </template>
 
+<style scoped src="../../assets/assetLibraryToolbar.css"></style>
+<style scoped src="../../assets/assetLibraryGroup.css"></style>
 <style scoped>
 .metadata-panel {
     justify-content: left;
@@ -138,26 +138,6 @@
     flex-direction: column;
 }
 
-.search-bar {
-    position: relative;
-    z-index: 1;
-    flex-wrap: wrap;
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 10px;
-    flex: 0 0 auto;
-}
-
-.search-label {
-    flex: 0 0 auto;
-    white-space: nowrap;
-}
-
-.search-bar input {
-    flex: 1;
-    min-width: 180px;
-}
 
 .song-library {
     flex: 1;
@@ -169,117 +149,6 @@
     padding: 4px 8px 16px;
 }
 
-.search-count,
-.category-count {
-    color: rgba(0, 0, 0, 0.55);
-    font-size: 0.85rem;
-    white-space: nowrap;
-}
-
-.expand-all-button {
-    flex: 0 0 auto;
-    height: 28px;
-    padding: 0 12px;
-    border: 1px solid rgba(106, 90, 205, 0.35);
-    border-radius: 6px;
-    background: rgba(106, 90, 205, 0.1);
-    color: #4d429b;
-    cursor: pointer;
-    font-family: inherit;
-}
-
-.expand-all-button:hover:not(:disabled) {
-    background: rgba(106, 90, 205, 0.18);
-}
-
-.expand-all-button:disabled {
-    cursor: not-allowed;
-    opacity: 0.45;
-}
-
-.library-controls {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: start;
-    gap: 4px;
-    flex: 0 0 auto;
-}
-
-.category-controls {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: 4px;
-    flex: 1 1 560px;
-    min-width: 0;
-}
-
-.version-filter {
-    box-sizing: border-box;
-    height: 38px;
-    max-width: 100%;
-    margin-left: auto;
-    padding: 0 8px;
-    border: 1px solid rgba(106, 90, 205, 0.2);
-    border-radius: 8px;
-    background: #f1f1ff;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-}
-
-.category-header {
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    width: 100%;
-    height: 38px;
-    min-width: 0;
-    padding: 0 8px;
-    border: 1px solid rgba(106, 90, 205, 0.2);
-    border-radius: 8px;
-    background: rgba(106, 90, 205, 0.04);
-    color: inherit;
-    cursor: pointer;
-    text-align: left;
-    font-family: inherit;
-}
-
-.category-header.expanded {
-    border-color: rgba(106, 90, 205, 0.55);
-    background: rgba(106, 90, 205, 0.14);
-}
-
-.category-header:hover {
-    background: rgba(106, 90, 205, 0.08);
-}
-
-.category-header:focus-visible,
-.version-filter:focus-visible,
-.expand-all-button:focus-visible {
-    outline: 2px solid #0ea2e5;
-    outline-offset: 2px;
-}
-
-.category-arrow {
-    margin-right: 8px;
-    font-size: 0.7rem;
-    transition: transform 0.18s ease;
-}
-
-.category-arrow.expanded {
-    transform: rotate(90deg);
-}
-
-.category-title {
-    min-width: 0;
-    margin-right: 5px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-weight: 600;
-}
 
 .status-panel {
     flex: 1;
@@ -307,32 +176,9 @@
 }
 
 .song-group {
-    --category-color: rgba(106, 90, 205, 0.5);
-    --category-background: rgba(106, 90, 205, 0.04);
-    box-sizing: border-box;
-    position: relative;
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 12px 5px 5px;
-    border: 2px solid var(--category-color);
-    border-radius: 10px;
-    background: var(--category-background);
-}
-
-.song-group-label {
-    position: absolute;
-    z-index: 1;
-    top: 0;
-    left: 10px;
-    margin: 0;
-    padding: 0 6px;
-    border-radius: 999px;
-    background: #f1f1ff;
-    color: var(--category-color);
-    font-size: 0.82rem;
-    font-weight: 600;
-    transform: translateY(-50%);
 }
 
 .song-group.category-101 {
@@ -378,6 +224,7 @@ import SplitterPanel from "primevue/splitterpanel";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { BgmInfo } from "./types/bgmInfo";
 import ListButton from "@/components/button/ListButton.vue";
+import DropdownSelect from "@/components/DropdownSelect.vue";
 import BgmInfoViewer from "./components/BgmInfoViewer.vue";
 import BgmMetadata from "./components/BgmMetadata.vue";
 import { createOss } from "@/utils/oss";
@@ -430,10 +277,12 @@ function OnSelect(item: BgmInfo, autoplay = true) {
 
 const search = ref("");
 const selectedVersion = ref("");
-const availableVersions = computed(() =>
-    [...new Set(dataJson.value.flatMap((item) => item.giVersion ? [item.giVersion] : []))]
-        .sort((left, right) => right.localeCompare(left, "en", { numeric: true })),
-);
+const versionOptions = computed(() => [
+    { value: "", label: t("bgmPlayer.ui.allVersions") },
+    ...[...new Set(dataJson.value.flatMap(item => item.giVersion ? [item.giVersion] : []))]
+        .sort((left, right) => right.localeCompare(left, "en", { numeric: true }))
+        .map(value => ({ value, label: value })),
+]);
 const expandedCategories = ref<number[]>([]);
 const songListRef = ref<HTMLElement | null>(null);
 

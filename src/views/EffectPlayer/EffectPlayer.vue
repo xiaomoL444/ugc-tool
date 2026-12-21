@@ -31,13 +31,10 @@
             >
               {{ tab.label }}
             </button>
-            <label class="version-filter">
-              {{ t('effectPlayer.version.label') }}
-              <select v-model="versionFilter" :aria-label="t('effectPlayer.version.label')">
-                <option value="all">{{ t('effectPlayer.version.all') }}</option>
-                <option v-for="version in gameVersions" :key="version" :value="version">{{ version || t('effectPlayer.version.unspecified') }}</option>
-              </select>
-            </label>
+            <div class="version-filter">
+              <span>{{ t('effectPlayer.version.label') }}</span>
+              <DropdownSelect v-model="versionFilter" :label="t('effectPlayer.version.label')" :options="versionOptions" />
+            </div>
           </div>
           <div class="stats">{{ statsText }}</div>
         </div>
@@ -155,6 +152,7 @@
 
 <script setup lang="ts">
 import SectionLayout from "@/components/Layout/SectionLayout.vue";
+import DropdownSelect from "@/components/DropdownSelect.vue";
 import { Clipboard } from "@/utils/clipboard";
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { useRoute } from "vue-router";
@@ -221,6 +219,10 @@ const effects = computed(() => Object.values(effectData.value));
 const columns = ref(4);
 const gameVersions = computed(() => [...new Set(effects.value.map((item) => item.giVersion?.trim() || ""))]
   .sort((a, b) => b.localeCompare(a, undefined, { numeric: true })));
+const versionOptions = computed(() => [
+  { value: "all", label: t("effectPlayer.version.all") },
+  ...gameVersions.value.map(value => ({ value, label: value || t("effectPlayer.version.unspecified") })),
+]);
 
 const rawTagGroups = computed(() => buildEffectTagGroups(tagData.value, tagCategories.value));
 const tagGroups = computed(() => rawTagGroups.value
@@ -393,9 +395,7 @@ function updateColumns() {
 </script>
 
 <style scoped>
-.version-filter { display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; color: #445; }
-.version-filter select { font: inherit; color: inherit; padding: 8px 10px; border: 1px solid rgba(14, 162, 229, 0.3); border-radius: 8px; background: #fff; cursor: pointer; }
-.version-filter select:focus-visible { outline: 2px solid #0ea2e5; outline-offset: 2px; }
+.version-filter { display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; color: #445; --dropdown-height: 38px; --dropdown-font-size: inherit; }
 .browser {
   height: 100%;
   min-height: 0;
