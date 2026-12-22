@@ -478,7 +478,7 @@ export async function callUpstream(normalized, prompt, config, env, fetcher = fe
 }
 
 export class SearchLedger {
-  constructor(state, env) { this.state = state; this.env = env; this.providerBalance = createProviderBalanceGuard(); this.systemPrompt = createSystemPromptLoader(); this.assetCatalog = createAssetCatalogLoader({ storage: state.storage, indexDriven: true }); }
+  constructor(state, env) { this.state = state; this.env = env; this.providerBalance = createProviderBalanceGuard(); this.systemPrompt = createSystemPromptLoader(); this.assetCatalog = createAssetCatalogLoader({ storage: state.storage, indexDriven: true, liveIdentities: true, timeoutMs: 20_000 }); }
 
   async embedding(body, visitor, parentRequestKey) {
     const config = embeddingSettings(this.env);

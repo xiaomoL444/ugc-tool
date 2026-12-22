@@ -30,7 +30,7 @@ export function renderSystemPrompt(source, resultLimit = 10, mode = "agent") {
     : "本轮运行协议：没有可调用工具；候选已在本轮 JSON 的 candidates 中提供，仅从 candidates 选择 ID。返回 JSON 对象 answer、matches；matches 每项含 resourceId、reason、matchType。";
   return `${content}\n\n${protocol}本轮 resultLimit=${resultLimit}，matches 最多 ${resultLimit} 项。当前宿主输出协议还包含 sections，覆盖正文中旧的字段限制：单一需求或澄清用 sections:[]；多个声音、阶段或效果分别检索和筛选，按需求顺序返回 sections:[{answer,resourceIds}]。每段 answer 单独说明该组，resourceIds 只引用最终 matches；每个最终 ID 恰好属于一组，合计数量仍不超过 resultLimit。未找到候选的需求保留解释和空 resourceIds，不凑无关卡片。`;
 }
-async function readBody(response, signal) {
+async function readBody(response, signal, maxBytes) {
   if (!response.body) throw new SystemPromptError();
   const reader = response.body.getReader(), chunks = []; let size = 0;
   const cancel = () => { Promise.resolve(reader.cancel()).catch(() => {}); };
@@ -40,6 +40,7 @@ async function readBody(response, signal) {
     while (true) {
       const part = await reader.read(); if (part.done) break;
       size += part.value.byteLength;
+      if (size > maxBytes) { cancel(); throw new SystemPromptError(); }
       chunks.push(part.value);
     }
   } finally { signal.removeEventListener("abort", cancel); reader.releaseLock(); }
@@ -47,7 +48,7 @@ async function readBody(response, signal) {
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
   return validText(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
-async function query(url, fetcher, timeoutMs, signal, timestamp) {
+async function query(url, fetcher, timeoutMs, signal, timestamp, maxBytes) {
   const controller = new AbortController(); let timer, abort;
   const stopped = new Promise((_, reject) => {
     abort = () => { controller.abort(); reject(new SystemPromptError()); };
@@ -65,7 +66,7 @@ async function query(url, fetcher, timeoutMs, signal, timestamp) {
     // OSS may omit Markdown's MIME metadata or serve it as a generic download.
     // Those responses still pass the UTF-8 and HTML/body checks below.
     if (!response.ok || response.redirected || !["", "text/plain", "text/markdown", "text/x-markdown", "application/octet-stream"].includes(type)) throw new SystemPromptError();
-    const source = await readBody(response, controller.signal);
+    const source = await readBody(response, controller.signal, maxBytes);
     if (controller.signal.aborted) throw new SystemPromptError();
     return source;
   })();
@@ -74,7 +75,7 @@ async function query(url, fetcher, timeoutMs, signal, timestamp) {
   finally { clearTimeout(timer); signal?.removeEventListener("abort", abort); }
 }
 /** Successes live for one minute per ledger instance; failures and cancellations never replace cached success. */
-export function createSystemPromptLoader({ fetcher, now = () => Date.now(), timeoutMs = 5000 } = {}) {
+export function createSystemPromptLoader({ fetcher, now = () => Date.now(), timeoutMs = 5000, maxBytes = Infinity } = {}) {
   const cache = new Map(), revisions = new Map();
   return {
     async read(config = {}, { signal } = {}) {
@@ -85,7 +86,7 @@ export function createSystemPromptLoader({ fetcher, now = () => Date.now(), time
       const current = Symbol(); revisions.set(url, current);
       // Each caller owns its request: one visitor's cancellation cannot abort another visitor.
       try {
-        const source = await query(url, fetcher ?? fetch, timeoutMs, signal, now());
+        const source = await query(url, fetcher ?? fetch, timeoutMs, signal, now(), maxBytes);
         if (signal?.aborted) throw new SystemPromptError();
         if (revisions.get(url) === current) {
           if (cache.size >= 4 && !cache.has(url)) cache.delete(cache.keys().next().value);

@@ -1,5 +1,6 @@
 import { BoundedJsonParser } from './asset-json-stream.mjs';
-import { clearAssetSearchCache } from './asset-search.mjs';
+import { clearAssetSearchCache, compileLexicalIndex } from './asset-search.mjs';
+import { createIdentityBuilder, computeIdentityVersion } from './worker-identities.mjs';
 import { createAssetCatalogSnapshotStore } from './asset-catalog-snapshot.mjs';
 import defaultIdentities from './generated/asset-identities.json' with { type: 'json' };
 import { verifyAssetFeatureSidecar, normalizeAssetFeatureResources, extractAssetFeatureDictionary, computeAssetCatalogVersion, computeAssetFeatureSourceHash, FEATURE_LOCALES } from './asset-features.mjs';
@@ -86,6 +87,11 @@ function sameMap(a = {}, b = {}) {
   }
   return true;
 }
+function sameIdentity(asset, before) {
+  return !!before && ['resourceId', 'id', 'kind', 'duration', 'hasAudio', 'isLoop', 'category', 'giVersion']
+    .every(key => asset[key] === before[key]) && sameMap(asset.titles, before.titles)
+    && asset.identityFeatureText === (before.identityFeatureText ?? before.facetTexts?.feature);
+}
 function shareAsset(asset, before) {
   if (!before) return asset;
   let unchanged = true, audioUnchanged = true;
@@ -94,7 +100,7 @@ function shareAsset(asset, before) {
     if (sameMap(asset.audio?.[field], before.audio?.[field])) asset.audio[field] = before.audio[field];
     else { unchanged = false; audioUnchanged = false; }
   }
-  if (unchanged) return before;
+  if (unchanged && sameIdentity(asset, before)) return before;
   if (audioUnchanged) asset.audio = before.audio;
   return asset;
 }
@@ -118,33 +124,48 @@ async function readJsonFile(url, previous, fetcher, timeoutMs, maxBytes, previou
   finally { clearTimeout(timer); }
 }
 const fileState = file => ({ hash: file.hash, etag: file.etag });
-async function readSource(url, previous, source, identities, fetcher, timeoutMs, maxBytes, onPhase) {
-  let feature = await readJsonFile(url, previous?.files?.feature || (previous && { hash: previous.hash, etag: previous.etag }), fetcher, timeoutMs, maxBytes, previous?.lexical?.postings);
+async function readSource(url, previous, source, identities, fetcher, timeoutMs, maxBytes, onPhase, liveIdentities = false) {
+  const projectUrl = path => {
+    const target = new URL(path, url);
+    target.search = new URL(url).search;
+    return target.href;
+  };
+  let builder, dataHash;
+  if (liveIdentities) {
+    const data = await readJsonFile(projectUrl('data.json'), undefined, fetcher, timeoutMs, Math.min(maxBytes, 16_000_000));
+    dataHash = data.hash;
+    try { builder = createIdentityBuilder(source, data.value); }
+    catch { throw new AssetCatalogError('ASSET_FEATURES_INVALID'); }
+    data.value = undefined;
+  }
+  // On a new release rebuild names and feature evidence from the same dictionary reads.
+  const conditional = liveIdentities ? undefined : previous;
+  let feature = await readJsonFile(url, conditional?.files?.feature || (conditional && { hash: conditional.hash, etag: conditional.etag }), fetcher, timeoutMs, maxBytes, previous?.lexical?.postings);
   const external = feature.value === undefined ? previous?.external === true : feature.value?.i18nSource === 'project-i18n-v1';
+  if (liveIdentities && !external) throw new AssetCatalogError('ASSET_FEATURES_INVALID');
   const dictionaryFiles = {}, dictionaries = {};
   const rememberDictionary = (locale, file) => {
     dictionaryFiles[locale] = file;
     if (file.value !== undefined) {
-      try { dictionaries[locale] = extractAssetFeatureDictionary(source.project, file.value); }
+      try {
+        builder?.addLocale(locale, file.value);
+        dictionaries[locale] = extractAssetFeatureDictionary(source.project, file.value);
+      }
       catch { throw new AssetCatalogError('ASSET_FEATURES_INVALID'); }
       // Keep the raw-byte hash/ETag, but release each complete project table before reading the next locale.
       file.value = undefined;
     }
   };
   shareLexical(feature.value?.lexical, previous?.lexical);
-  const dictionaryUrl = locale => {
-    const target = new URL('i18n/' + locale + '.json', url);
-    target.searchParams.set('_t', new URL(url).searchParams.get('_t') || '');
-    return target.href;
-  };
+  const dictionaryUrl = locale => projectUrl('i18n/' + locale + '.json');
   let contentHash = feature.hash;
   if (external) {
     // File state retains only hashes/ETags, not a second complete source dictionary.
-    for (const locale of FEATURE_LOCALES) rememberDictionary(locale, await readJsonFile(dictionaryUrl(locale), previous?.files?.i18n?.[locale], fetcher, timeoutMs, Math.min(maxBytes, 12_000_000)));
+    for (const locale of FEATURE_LOCALES) rememberDictionary(locale, await readJsonFile(dictionaryUrl(locale), conditional?.files?.i18n?.[locale], fetcher, timeoutMs, Math.min(maxBytes, 12_000_000)));
     contentHash = await computeAssetFeatureSourceHash(feature.hash, Object.fromEntries(FEATURE_LOCALES.map(locale => [locale, dictionaryFiles[locale].hash])));
   }
   const states = () => ({ feature: fileState(feature), ...(external ? { i18n: Object.fromEntries(FEATURE_LOCALES.map(locale => [locale, fileState(dictionaryFiles[locale])])) } : {}) });
-  if (previous?.hash === contentHash) return { ...previous, etag: feature.etag, files: states() };
+  if (previous?.hash === contentHash && previous.dataHash === dataHash) return { ...previous, etag: feature.etag, files: states() };
   // An unchanged 304 file is fetched without conditionals only when another file
   // changed and the whole project must be validated/normalized together.
   if (feature.value === undefined) feature = await readJsonFile(url, undefined, fetcher, timeoutMs, maxBytes, previous?.lexical?.postings);
@@ -161,18 +182,31 @@ async function readSource(url, previous, source, identities, fetcher, timeoutMs,
   if (onPhase) { await onPhase(source.kind + ':read'); await onPhase(source.kind + ':parsed'); }
   let sidecar;
   try {
+    const rows = builder ? builder.finish() : identities.assets;
+    builder = undefined;
+    // Global base hashes are checked in assemble once all three projects are known.
     sidecar = await verifyAssetFeatureSidecar(raw, { project: source.project, kind: source.kind,
-      baseIndexVersion: identities.indexVersion, identities, requireCompiled: true });
+      identities: rows, baseIndexVersion: liveIdentities ? undefined : identities.indexVersion, requireCompiled: true });
+    if (liveIdentities) {
+      const indexed = new Set();
+      for (const [id, facet] of sidecar.lexical.docs) if (facet === 'feature') {
+        if (indexed.has(id)) throw new AssetCatalogError('ASSET_FEATURES_INVALID');
+        indexed.add(id);
+      }
+      for (const id of Object.keys(sidecar.resources)) {
+        if (!indexed.has(source.kind + ':' + id)) throw new AssetCatalogError('ASSET_FEATURES_INVALID');
+      }
+    }
     if (onPhase) await onPhase(source.kind + ':verified');
     const identityById = new Map(), previousById = new Map();
-    for (const asset of identities.assets) identityById.set(asset.resourceId, asset);
+    for (const asset of rows) identityById.set(asset.resourceId, asset);
     for (const asset of previous?.assets || []) previousById.set(asset.resourceId, asset);
-    const assets = normalizeAssetFeatureResources(sidecar, identities, { includeFacetTexts: false, reuseAsset(asset) {
+    const assets = normalizeAssetFeatureResources(sidecar, rows, { includeFacetTexts: false, reuseAsset(asset) {
       asset.featureFacetsLazy = true; asset.identityFeatureText = identityById.get(asset.resourceId)?.facetTexts?.feature;
       return shareAsset(asset, previousById.get(asset.resourceId));
     } });
     if (onPhase) await onPhase(source.kind + ':normalized');
-    return { hash: contentHash, etag: feature.etag, external, files: states(), assets, lexical: sidecar.lexical };
+    return { hash: contentHash, ...(liveIdentities ? { dataHash } : {}), etag: feature.etag, external, files: states(), assets, lexical: sidecar.lexical };
   } catch (error) { throw new AssetCatalogError(error?.code === 'ASSET_FEATURES_INVALID' ? error.code : 'ASSET_FEATURES_INVALID'); }
   finally { raw = null; sidecar = null; feature.value = undefined; for (const locale of FEATURE_LOCALES) { dictionaries[locale] = undefined; if (dictionaryFiles[locale]) dictionaryFiles[locale].value = undefined; } }
 }
@@ -196,7 +230,48 @@ function coverageFor(assets, original = {}) {
   }
   return coverage;
 }
-async function assemble(identities, sources) {
+async function assembleLive(identities, sources, previous) {
+  const assets = sources.flatMap(source => source.assets);
+  const indexed = new Set();
+  for (const { lexical } of sources) {
+    for (const [id, facet] of lexical.docs) if (facet === 'feature') indexed.add(id);
+  }
+  const missing = assets.filter(asset => !indexed.has(asset.resourceId));
+  const baseIndexVersion = await computeIdentityVersion(assets);
+  const coveredVersion = missing.length
+    ? await computeIdentityVersion(assets.filter(asset => indexed.has(asset.resourceId))) : baseIndexVersion;
+  for (const [index, source] of sources.entries()) {
+    const version = source.lexical.baseIndexVersion;
+    if (version === baseIndexVersion || version === coveredVersion) continue;
+    // A project may still point to a previously verified global generation when
+    // only its siblings changed. Prove every indexed identity matches that generation.
+    const old = previous?.[index];
+    const embedded = version === identities.indexVersion;
+    const reference = embedded ? identities.assets
+      : old?.dataHash && version === old.lexical.baseIndexVersion ? old.assets : null;
+    if (!reference) throw new AssetCatalogError('ASSET_FEATURES_INVALID');
+    const priorIds = new Set();
+    if (!embedded) for (const [id, facet] of old.lexical.docs) if (facet === 'feature') priorIds.add(id);
+    const byId = new Map(reference.map(asset => [asset.resourceId, asset]));
+    if (!source.assets.every(asset => !indexed.has(asset.resourceId)
+      || ((embedded || priorIds.has(asset.resourceId)) && sameIdentity(asset, byId.get(asset.resourceId))))) {
+      throw new AssetCatalogError('ASSET_FEATURES_INVALID');
+    }
+  }
+  const shards = sources.map(source => ({ lexical: source.lexical }));
+  // Assets published before their descriptions still need an ID/title search document.
+  if (missing.length) shards.push({ lexical: compileLexicalIndex({ assets: missing.map(asset => ({
+    resourceId: asset.resourceId, titles: asset.titles, kind: asset.kind, facetTexts: { feature: asset.identityFeatureText },
+  })) }) });
+  const hashes = Object.fromEntries(FEATURE_SOURCE_PATHS.map(({ kind }, i) => [kind, sources[i].hash]));
+  const coverage = coverageFor(assets, identities.coverage);
+  const counts = new Map(FEATURE_SOURCE_PATHS.map(({ project, kind }) => [project, coverage.byKind[kind]]));
+  return { ...identities, assets, baseIndexVersion, indexVersion: await computeAssetCatalogVersion(baseIndexVersion, hashes),
+    sources: identities.sources?.map(source => ({ ...source, count: counts.get(source.project) })), coverage,
+    lexical: { format: 'sharded-uint32-base64-v1', shards } };
+}
+async function assemble(identities, sources, previous) {
+  if (sources.every(source => source.dataHash)) return assembleLive(identities, sources, previous);
   const byKind = new Map(sources.map((source, index) => [FEATURE_SOURCE_PATHS[index].kind, source]));
   const assets = [...sources.flatMap(source => source.assets), ...identities.assets.filter(asset => !byKind.has(asset.kind))];
   const hashes = Object.fromEntries(FEATURE_SOURCE_PATHS.map((source, index) => [source.kind, sources[index].hash]));
@@ -208,8 +283,8 @@ async function assemble(identities, sources) {
 }
 /** Legacy request-driven or scheduled index-driven refresh. Visitor cancellation never cancels shared work. */
 export function createAssetCatalogLoader({ fetcher, now = () => Date.now(), timeoutMs = 5000, maxBytes = 48_000_000,
-  identities = defaultIdentities, cacheMs = FEATURE_CACHE_MS, onPhase, indexDriven = false, storage } = {}) {
-  if (indexDriven) return createIndexDrivenLoader({ fetcher: fetcher ?? fetch, now, timeoutMs, maxBytes, identities, onPhase, storage });
+  identities = defaultIdentities, cacheMs = FEATURE_CACHE_MS, onPhase, indexDriven = false, liveIdentities = false, storage } = {}) {
+  if (indexDriven) return createIndexDrivenLoader({ fetcher: fetcher ?? fetch, now, timeoutMs, maxBytes, identities, onPhase, storage, liveIdentities });
   let current, sources, sync, nextCheckAt = 0, inFlight, configuredBase, activePins = 0;
   const pinWaiters = new Set();
   const snapshot = () => ({ catalog: current, featureSync: { ...sync, hashes: { ...sync.hashes } } });
@@ -282,8 +357,19 @@ export function createAssetCatalogLoader({ fetcher, now = () => Date.now(), time
   return api;
 }
 
-/** Serve the last committed generation while a scheduled check prepares its replacement. */
-function createIndexDrivenLoader({ fetcher, now, timeoutMs, maxBytes, identities, onPhase, storage }) {
+// During a live rebuild keep the last-good payload in SQLite. Only the proof for
+// an unchanged older project needs to survive across two generations in memory.
+function identityProofs(sources) {
+  return sources.map(source => {
+    if (!source.dataHash) return null;
+    const docs = source.lexical.docs.filter(([, facet]) => facet === 'feature');
+    const assets = source.assets.map(({ resourceId, id, kind, titles, hasAudio, duration, isLoop, giVersion, category, identityFeatureText }) =>
+      ({ resourceId, id, kind, titles, hasAudio, duration, isLoop, giVersion, category, identityFeatureText }));
+    return { dataHash: source.dataHash, lexical: { baseIndexVersion: source.lexical.baseIndexVersion, docs }, assets };
+  });
+}
+/** Check only the marker on ordinary visits, and publish a fully verified generation. */
+function createIndexDrivenLoader({ fetcher, now, timeoutMs, maxBytes, identities, onPhase, storage, liveIdentities }) {
   const persisted = storage ? createAssetCatalogSnapshotStore(storage, { baseIndexVersion: identities.indexVersion }) : null;
   let current, sources, sync, markerVersion, configuredBase, inFlight, initialization, nextMarkerCheckAt = 0, restored = false;
   const pins = new Map();
@@ -314,24 +400,44 @@ function createIndexDrivenLoader({ fetcher, now, timeoutMs, maxBytes, identities
     if (current) return snapshot();
     throw failure;
   };
+  let rebuilding = false;
   const refresh = async (base, version, checkedAt) => {
     // A current generation and at most one pinned predecessor can be retained.
     // Defer another replacement without making new readers wait for old model turns.
-    if (current && [...pins.keys()].some(catalog => catalog !== current)) {
+    if (current && ((liveIdentities && persisted && pins.size) || [...pins.keys()].some(catalog => catalog !== current))) {
       nextMarkerCheckAt = now() + FEATURE_INDEX_CHECK_MS;
       return snapshot();
     }
     if (current) clearAssetSearchCache(current);
+    if (!current || !persisted || !liveIdentities) return build(base, version, checkedAt);
+    return replace(base, version, checkedAt, identityProofs(sources));
+  };
+  const replace = async (base, version, checkedAt, proofs) => {
+    // Two complete catalogs plus five validation dictionaries exceed the isolate
+    // budget. Readers arriving during this rare rebuild join the one in-flight
+    // operation. Keep the durable pointer unchanged until the last write succeeds.
+    rebuilding = true;
+    current = sources = undefined;
+    try {
+      return await build(base, version, checkedAt, proofs);
+    } catch (error) {
+      const stored = await persisted.read(base);
+      if (stored) await restore(stored);
+      throw error;
+    } finally { rebuilding = false; }
+  };
+  const build = async (base, version, checkedAt, proofs) => {
     const candidate = [];
     for (const [index, source] of FEATURE_SOURCE_PATHS.entries()) {
       const url = new URL(`${base}/${source.path}`); url.searchParams.set('_t', String(checkedAt));
-      candidate.push(await readSource(url.href, sources?.[index], source, identities, fetcher, timeoutMs, maxBytes, onPhase));
+      candidate.push(await readSource(url.href, sources?.[index], source, identities, fetcher, timeoutMs, maxBytes, onPhase, liveIdentities));
     }
     // The publisher updates the marker last. Never commit a release that changed during the read.
     if (await readMarker(base) !== version) throw new AssetCatalogError('ASSET_FEATURES_VERSION_CHANGED');
-    const changed = !sources || candidate.some((source, index) => source.hash !== sources[index].hash);
-    const catalog = changed ? await assemble(identities, candidate) : current;
-    const ready = { status: 'ready', hashes: Object.fromEntries(FEATURE_SOURCE_PATHS.map((source, index) => [source.kind, candidate[index].hash])),
+    const changed = !sources || candidate.some((source, index) => source.hash !== sources[index].hash || source.dataHash !== sources[index].dataHash);
+    const catalog = changed ? await assemble(identities, candidate, proofs ?? sources) : current;
+    const ready = { status: 'ready', ...(liveIdentities ? { baseIndexVersion: catalog.baseIndexVersion } : {}),
+      hashes: Object.fromEntries(FEATURE_SOURCE_PATHS.map((source, index) => [source.kind, candidate[index].hash])),
       checkedAt, markerCheckedAt: checkedAt, markerVersion: version, lastGoodAt: now(), updatedAt: changed ? now() : sync?.updatedAt ?? now() };
     if (onPhase) await onPhase('before-swap');
     // Persist all chunks before changing either the durable manifest or the in-memory generation.
@@ -346,16 +452,18 @@ function createIndexDrivenLoader({ fetcher, now, timeoutMs, maxBytes, identities
     inFlight = (async () => { try { return await operation(); } finally { inFlight = undefined; } })();
     return inFlight;
   };
+  const restore = async stored => {
+    // Only successfully verified generations are committed to this snapshot.
+    const catalog = await assemble(identities, stored.sources, stored.sources);
+    current = catalog; sources = stored.sources; sync = stored.sync; markerVersion = stored.markerVersion;
+    nextMarkerCheckAt = liveIdentities && !sync.baseIndexVersion ? 0 : (sync.markerCheckedAt ?? sync.checkedAt ?? 0) + FEATURE_INDEX_CHECK_MS;
+    return snapshot();
+  };
   const initialize = async base => {
     if (!restored) {
       const stored = await persisted?.read(base);
       restored = true;
-      if (stored) {
-        const catalog = await assemble(identities, stored.sources);
-        current = catalog; sources = stored.sources; sync = stored.sync; markerVersion = stored.markerVersion;
-        nextMarkerCheckAt = (sync.markerCheckedAt ?? sync.checkedAt ?? 0) + FEATURE_INDEX_CHECK_MS;
-        return snapshot();
-      }
+      if (stored) return restore(stored);
     }
     return refresh(base, await readMarker(base), now());
   };
@@ -374,6 +482,7 @@ function createIndexDrivenLoader({ fetcher, now, timeoutMs, maxBytes, identities
       const injected = local(env); if (injected) return injected;
       const base = configure(env);
       if (current) return snapshot();
+      if (rebuilding) return inFlight;
       if (initialization) return initialization;
       if (restored && sync?.status === 'stale' && now() < nextMarkerCheckAt) throw new AssetCatalogError(sync.errorCode);
       return ensureInitialized(base);
@@ -408,7 +517,13 @@ function createIndexDrivenLoader({ fetcher, now, timeoutMs, maxBytes, identities
             const metadata = await persisted.readMetadata(base);
             if (metadata) {
               const version = await readMarker(base);
-              if (version === metadata.markerVersion) {
+              if (liveIdentities && !metadata.sync.baseIndexVersion && !current && !initialization) {
+                // The legacy snapshot has no dynamic proofs to reuse. Leave it on
+                // disk for rollback instead of loading it just to discard it.
+                restored = true;
+                return await replace(base, version, checkedAt);
+              }
+              if (version === metadata.markerVersion && (!liveIdentities || metadata.sync.baseIndexVersion)) {
                 const { errorCode: _errorCode, ...previous } = metadata.sync;
                 const ready = { ...previous, status: 'ready', checkedAt, markerCheckedAt: checkedAt };
                 await persisted.updateSync(base, ready);
@@ -419,12 +534,12 @@ function createIndexDrivenLoader({ fetcher, now, timeoutMs, maxBytes, identities
             }
           }
           if (!current) {
-            const initialized = await ensureInitialized(base);
+            await ensureInitialized(base);
             // A brand-new baseline was checked on both sides of its source read already.
-            if (sync.markerCheckedAt >= checkedAt) return initialized;
+            if (sync.markerCheckedAt >= checkedAt && (!liveIdentities || sync.baseIndexVersion)) return snapshot();
           }
           const version = await readMarker(base);
-          if (version !== markerVersion) return await refresh(base, version, checkedAt);
+          if (version !== markerVersion || (liveIdentities && !sources.every(source => source.dataHash))) return await refresh(base, version, checkedAt);
           const { errorCode: _errorCode, ...previous } = sync;
           const ready = { ...previous, status: 'ready', checkedAt, markerCheckedAt: checkedAt };
           await persisted?.updateSync(base, ready);

@@ -192,17 +192,17 @@ ASSET_FEATURES_BASE_URL = "https://oss.xiaomol444.xyz/ugc-tool-data"
 
 生产检索由已有 `SEARCH_LEDGER` Durable Object 执行，普通 Worker 负责入口校验和转发；目录查询和关键词检索不预留聊天模型预算，也不扣聊天次数；启用混合检索时，额外的 embedding 调用仍使用原有费用与额度保护。这样大文件解析与检索在 Durable Object 内进行。Cloudflare 普通 Workers Free 每次 HTTP 请求只有 10 ms CPU，Durable Objects 默认有 30 秒 CPU；等待下载不计入 CPU，两者仍受内存约束。[Workers 限额](https://developers.cloudflare.com/workers/platform/limits/)、[Durable Objects 限额](https://developers.cloudflare.com/durable-objects/platform/limits/)
 
-三个 Wrangler 配置使用 `crons = ["*/5 * * * *"]`，每 5 分钟由独立 Cron 事件读取 `${ASSET_FEATURES_BASE_URL}/AISearch/index.json`，只比较非空字符串 `data`。`data` 不变时不读取三个播放器的特征或语言文件；变更时才在后台检查三个播放器的 `features.json` 和各自五份 `i18n/<locale>.json`，共 18 条固定路径。其他索引字段的变化不会触发资产刷新。请求服务继续使用上一次成功目录，不等待这一轮下载和校验。没有网站访问时 Cron 也会检查；实例从持久快照恢复后，访问会补发到期的后台检查，仍按 5 分钟间隔合并，不会每条请求重新读取文件。
+三个 Wrangler 配置使用 `crons = ["*/5 * * * *"]`。每 5 分钟由 Cron 读取 `${ASSET_FEATURES_BASE_URL}/AISearch/index.json`，只比较非空字符串 `data`。访问也会补发到期的检查，同一实例合并并发刷新。首次加载、迁移旧快照或发布标记变化时，Worker 读取三个播放器各自的 `data.json`、`features.json` 和五份 `i18n/<locale>.json`，共 21 份文件。标记未变时只检查发布标记。
 
-`AISearch/index.json` 的 `data` 是发布完成标记，要求 1 至 256 个字符。上传者先完成三类 `features.json` 与各自五语字典的发布及索引重编译，最后更新 `data`，例如 `{ "data": "2026-10-12-assets-v2" }`。只更新资源文件而保留旧 `data` 时，运行中的 Worker 会继续使用已发布版本。冷加载与刷新都会确认加载前后的 `data` 一致，避免将一轮更新过程中的混合资料设为成功版本。ETag 仍用于逐文件条件请求；每个播放器的来源 hash 由一份 features 和五份翻译文件原始字节的 SHA-256 组合生成。全部 304 或组合 hash 不变时继续使用当前目录对象与缓存；若部分文件返回 304 而同项目其他文件有变化，会补读所需文件以完整校验，不长期缓存另一套完整源 JSON。
+`AISearch/index.json` 的 `data` 是 1 至 256 个字符的发布完成标记。先发布基础数据、五语字典和编译后的特征文件，最后更新 `data`，例如 `{ "data": "2026-12-18-7.3-v1" }`。Worker 在读取前后核对标记，确保同一轮发布。生产目录从同一组字典提取名称和描述，分别核对 `data.json` 字节哈希及特征文件与五语字典的组合哈希。基础 ID、名称等按现有格式更新后，无需重新部署 Worker。
 
-成功快照分块保存在已有 `SEARCH_LEDGER` 的 SQLite 存储中，完整写入后才发布版本指针。实例休眠或重启后优先恢复已成功发布的快照，避免重新下载 18 份来源文件；没有合法快照的首次加载仍需等待资料读取。后台候选全部通过校验后整体切换目录，每轮模型工具调用固定使用同一份目录快照，更新不会把半成品暴露给其他请求。检查失败保留旧目录并标为 `stale`，Cron 将该次失败记为错误，后续检查可重试。Cron 只经内部 DO binding 调用刷新路径，公网 Worker 不提供刷新接口，也不调用聊天模型、查询余额或分配访客额度。
+成功快照分块保存在已有 `SEARCH_LEDGER` 的 SQLite 存储中，完整写入后才发布版本指针。实例休眠或重启后优先恢复已成功发布的快照，避免重新下载 21 份来源文件；没有合法快照的首次加载仍需等待资料读取。后台候选全部通过校验后整体切换目录，每轮模型工具调用固定使用同一份目录快照，更新不会把半成品暴露给其他请求。检查失败保留旧目录并标为 `stale`，Cron 将该次失败记为错误，后续检查可重试。Cron 只经内部 DO binding 调用刷新路径，公网 Worker 不提供刷新接口，也不调用聊天模型、查询余额或分配访客额度。
 
-这里实现的是后台更新与请求等待解耦，仍使用现有 Durable Object；Cloudflare 管理实际线程和进程。网络等待期间可以交错处理请求，同步 JSON 解析和校验仍共享该实例的 CPU，不能承诺完全没有资源竞争。[DO 并发规则](https://developers.cloudflare.com/durable-objects/best-practices/rules-of-durable-objects/)、[DO 生命周期](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)。部署新版 Worker 后才会启用 Cron 与持久快照，调整 Cron 间隔时应同步修改加载器的 `FEATURE_INDEX_CHECK_MS`。
+常规检查只读取发布标记，已加载的目录可以直接响应请求。有任务占用当前快照时，生产 Worker 将推迟切换，待下一次检查重试。实际重建时保留 SQLite 中已验证的版本，释放内存中的旧数据，新请求等待这次重建结束。重建或提交失败时从 SQLite 恢复上次成功版本。保留加载器中独立的 `replace()` 函数，避免异步刷新期间旧目录被引用。调整 Cron 间隔时同步修改 `FEATURE_INDEX_CHECK_MS`。
 
-首次加载失败时停止检索并返回 503；有成功目录后刷新失败则继续使用上次版本，返回 `featureSync.status="stale"`，页面显示提示。文件必须与基础目录的 `baseIndexVersion` 对应，五语引用完整、ID 合法，且预编译索引对应当前特征内容。 现有 BGM 特征包绑定部署时的基础快照；该快照与当前 BGM 发布目录的名称附加字段和分类文本不同。需要重建离线目录但保留现有特征版本时，通过 `--bgm-base` 指向原基础快照目录，`--base`／`--features-base` 使用当前特征包目录。不要为了本次接入覆盖现有轻量身份目录或手动修改 `baseIndexVersion`。手动编辑对应语言文件的搜索描述后须用脚本重编译该播放器的 features，不能修改文本却保留旧索引。`--reindex <Player>/features.json` 自动读取同目录下五份 i18n 后更新索引，输出 features 仍不含字典副本。更新基础 ID、名称等资源资料时仍须重新构建并部署轻量身份目录；修改现有资源的特征文件则不需要重新部署 Worker。
+首次加载失败时返回 503。已有成功目录时，刷新失败会保留原目录并返回 `featureSync.status="stale"`。Worker 核验五语引用、资源 ID、内容哈希和编译索引的完整性。`baseIndexVersion` 应匹配完整基础目录或已有索引覆盖的基础目录。使用旧版分片时，已索引的身份字段和检索文本还须能与内置基线或上次已验证的对应版本逐条对上。新增且尚无特征记录的素材用 ID、标题及分类等基础信息补建词法索引。已有特征记录却缺少对应词法文档时拒绝切换。更新描述后用脚本重编译对应的 `features.json`，不要手填版本哈希。
 
-`/catalog`、`/search`、`/assets` 与免费 Agent 使用同一目录加载规则。响应的 `featureSync` 提供 `status`、sound、effect、bgm 三份来源 `hashes` 和检查时间；`catalogVersion` 随特征版本变化。前端检测新版本后提示资料已更新，保留聊天存档。旧分页游标返回 409 `CATALOG_VERSION_MISMATCH`，页面刷新目录并让用户重新发送，不自动重复调用计费模型。未设置 `ASSET_FEATURES_BASE_URL` 的离线测试可使用注入目录；此时状态为 `disabled`，不代表线上特征已经加载。
+`/catalog`、`/search`、`/assets` 与免费 Agent 使用同一目录加载规则。响应的 `featureSync` 提供 `status`、当前基础目录 `baseIndexVersion`、sound、effect、bgm 三份来源 `hashes` 和检查时间；`catalogVersion` 随基础目录或特征变化。前端检测新版本后提示资料已更新，保留聊天存档。旧分页游标返回 409 `CATALOG_VERSION_MISMATCH`，页面刷新目录并让用户重新发送，不自动重复调用计费模型。未设置 `ASSET_FEATURES_BASE_URL` 的离线测试可使用注入目录；此时状态为 `disabled`，不代表线上特征已经加载。
 
 本轮的恢复包在项目根目录 `exports/ugc-tool-data`，源备份与 SHA-256 校对报告另存。先上传三份 `features.json` 与配套五语字典及所需基础资料，再部署 Worker 并发布前端。R: 是 R2 挂载视图，本次没有尝试强行改写挂载，也没有上传或部署；操作顺序见恢复包的 `UPLOAD.md`。
 

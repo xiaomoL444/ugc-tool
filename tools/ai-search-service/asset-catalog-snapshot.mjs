@@ -82,7 +82,11 @@ export function createAssetCatalogSnapshotStore(storage, { baseIndexVersion } = 
       || typeof baseIndexVersion !== 'string' || !baseIndexVersion) throw new TypeError('Snapshot storage and baseIndexVersion are required');
   let queue = Promise.resolve();
   const serial = operation => {
-    const result = queue.then(operation); queue = result.catch(() => {}); return result;
+    const result = queue.then(operation);
+    // Only order the writes/reads. Keeping result as the tail would retain the
+    // entire last SQLite read while its replacement is being constructed.
+    queue = result.then(() => {}, () => {});
+    return result;
   };
   const validManifest = (manifest, base) => object(manifest) && manifest.schemaVersion === SCHEMA_VERSION
     && manifest.base === base && manifest.baseIndexVersion === baseIndexVersion
