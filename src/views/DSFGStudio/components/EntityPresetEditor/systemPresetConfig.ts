@@ -228,7 +228,7 @@ export const systemPresetConfig = {
         { id: "public-player-sit-posture", name: "坐姿", type: "Int32", reference: "seatPostures.value", defaultValue: "0" },
         { id: "public-player-sit-method", name: "坐点实体获取类型", type: "Int32", reference: "entityGetMethods.value", defaultValue: "0",
           visibleWhen: [{ parameterId: "public-player-sit-posture", operator: "!=", equals: "999" }] },
-        { id: "public-player-sit-guid", name: "坐点实体GUID", type: "Guid", defaultValue: "0",
+        { id: "public-player-sit-guid", name: "坐点实体GUID", type: "Guid", reference: "entities.guid", defaultValue: "0",
           visibleWhen: [{ parameterId: "public-player-sit-posture", operator: "!=", equals: "999" }, { parameterId: "public-player-sit-method", equals: "0" }] },
         { id: "public-player-sit-key", name: "坐点实体键名", type: "String", reference: "entities.entityQuery", defaultValue: "0",
           visibleWhen: [{ parameterId: "public-player-sit-posture", operator: "!=", equals: "999" }, { parameterId: "public-player-sit-method", equals: "1" }] },

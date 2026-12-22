@@ -78,7 +78,7 @@ Bool 参数写入 ActionClip 末尾的 `boolParams`（BoolList），各项必须
 
 “设置实体预设状态（v7.3）”（`NOLOC_SetPresetStatus`）从基准 ID 3 起可选。实体获取方式默认 0，显示引用 `entities.guid` 的 GUID；方式 1 显示引用 `entities.entityQuery` 的 String。预设状态索引和预设状态值均为手填整数，默认 0。三个整数按实体获取方式、状态索引、状态值的顺序写入 `intParams[0..2]`，GUID 写入 `guidParams[0]`，String 写入 `stringParams[1]`。Clip 边缘默认不可拖拽。
 
-“玩家坐点坐下（v7.3）”（`NOLOC_PlayerSit`）从基准 ID 3 起可选，Clip 边缘默认不可拖拽。坐姿引用 `seatPostures.value`，默认普通坐姿（0）。普通坐姿和高脚凳坐姿均可按实体获取类型选择 GUID（0，默认）或键名（1），只显示对应输入框。GUID 和键名默认均为 `0`，坐点挂接点默认 `GI_RootNode`。选择取消坐姿（999）时仅显示坐姿。坐姿和获取类型依次写入 `intParams[0..1]`，GUID 写入 `guidParams[0]`，键名和挂接点依次写入 `stringParams[1..2]`。
+“玩家坐点坐下（v7.3）”（`NOLOC_PlayerSit`）从基准 ID 3 起可选，Clip 边缘默认不可拖拽。坐姿引用 `seatPostures.value`，默认普通坐姿（0）。普通坐姿和高脚凳坐姿均可按实体获取类型选择 GUID（0，默认）或键名（1），只显示对应输入框。坐点实体 GUID 引用“实体 / guid”（`entities.guid`），坐点实体键名引用“实体 / 实体查询”（`entities.entityQuery`）。两者均可手动填写，默认值均为 `0`。坐点挂接点默认 `GI_RootNode`。选择取消坐姿（999）时仅显示坐姿。坐姿和获取类型依次写入 `intParams[0..1]`，GUID 写入 `guidParams[0]`，键名和挂接点依次写入 `stringParams[1..2]`。
 
 “玩家朝向实体”包含 4 个参数：Bool“是否是朝向说话人”默认 `True`；Int32“实体获取方式”引用 `entityGetMethods.value`，仅在前者为 `False` 时显示；手填 Guid“GUID”仅在前者为 `False` 且方式为 0 时显示；手填 String“String”仅在前者为 `False` 且方式为 1 时显示。后三项默认空字符串。导出沿用 `boolParams[0]`、`intParams[0]`、`guidParams[0]`、`stringParams[1]`，`stringParams[0]` 保持实际事件名，不带版本标记。
 
