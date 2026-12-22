@@ -2,11 +2,12 @@
 import StudioSelectField from "../StudioSelectField.vue";
 import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
 import { studioEditorActiveKey } from "../studioSessionHistory";
-import { VueFlow, Handle, Position, MarkerType, useVueFlow, type Node, type Edge, type Connection, type NodeDragEvent, type NodeMouseEvent, type EdgeMouseEvent } from "@vue-flow/core";
+import { VueFlow, Handle, Position, MarkerType, BaseEdge, getSmoothStepPath, useVueFlow,
+  type Node, type Edge, type EdgeProps, type Connection, type NodeDragEvent, type NodeMouseEvent, type EdgeMouseEvent } from "@vue-flow/core";
 import { Background } from "@vue-flow/background";
 import { toast } from "vue-sonner";
 import type { QuestProject, QuestSelection } from "./types";
-import { buildQuestFlow, buildQuestTraces, questTracePath, connectQuestFlow, disconnectQuestFlow, layoutQuestFlowGroups,
+import { buildQuestFlow, buildQuestTraces, connectQuestFlow, disconnectQuestFlow, layoutQuestFlowGroups,
   fitQuestFlowGroupBounds, questFlowAbsolutePositions, questNodeId, QUEST_FLOW_PAGE_SIZE,
   type QuestFlowBox, type QuestFlowEdge, type QuestTraceMode } from "./questFlow";
 import "@vue-flow/core/dist/style.css";
@@ -16,7 +17,7 @@ const props = defineProps<{ project: QuestProject; selection: QuestSelection | n
 const emit = defineEmits<{ (event: "select", id: number): void; (event: "edit", id: number): void; (event: "clear"): void }>();
 const flowId = `quest-flow-${crypto.randomUUID()}`;
 const editorActive = inject(studioEditorActiveKey, () => true);
-const { fitView, zoomIn, zoomOut, panBy, findNode, setCenter } = useVueFlow(flowId);
+const { fitView, zoomIn, zoomOut, panBy, setCenter } = useVueFlow(flowId);
 const panning = ref(false);
 let cancelPan: (() => void) | undefined;
 
@@ -59,7 +60,7 @@ watch(editorActive, active => { if (!active) cancelPan?.(); }, { flush: "sync" }
 const mainId = ref<number | null>(null);
 const page = ref(0);
 const nodes = ref<Node[]>([]);
-const edges = ref<Edge[]>([]);
+const flowEdges = ref<Edge[]>([]);
 const selectedEdge = ref<QuestFlowEdge>();
 const positions = new Map<string, { x: number; y: number }>();
 const parents = new Map<string, string | undefined>();
@@ -72,18 +73,57 @@ const traceModes = [
   { value: "all", label: "全部", title: "显示当前画布内的全部关联线" },
 ] as const;
 const traceMode = ref<QuestTraceMode>("focus");
+const ports = [
+  { id: "next", label: "后续", top: "55px", color: "#5493d3" },
+  { id: "failure", label: "回溯", top: "83px", color: "#c67c25" },
+  { id: "trace", label: "关联", top: "111px", color: "#8853cd" },
+] as const;
+const boundaryPorts = ports.filter(port => port.id === "trace");
 const visibleIds = computed(() => new Set(projection.value.nodes.map(node => node.questId)));
 const focusedSub = computed(() => !selectedEdge.value && selectedSub.value && visibleIds.value.has(selectedSub.value.id)
   ? selectedSub.value : undefined);
-const traces = computed(() => buildQuestTraces(projection.value.nodes, tasks.value, focusedSub.value?.id, traceMode.value));
+const traceFocus = computed(() => {
+  const edge = selectedEdge.value;
+  if (edge?.kind !== "trace") return focusedSub.value?.id;
+  return selectedSub.value?.id === edge.targetId ? selectedSub.value.id : edge.sourceId;
+});
+const traces = computed(() => buildQuestTraces(projection.value.nodes, tasks.value, traceFocus.value, traceMode.value));
+// Vue Flow anchors both ends to handles. Only execution edges are passed to the layout engine.
+const edges = computed<Edge[]>(() => [
+  ...flowEdges.value,
+  ...traces.value.lines.map((edge, index): Edge => ({
+    id: edge.id, source: edge.source, target: edge.target, sourceHandle: "trace", targetHandle: "in",
+    type: "trace", class: "trace-edge", data: { ...edge, lane: index % 4 }, zIndex: 3,
+    style: { stroke: "#8853cd", strokeWidth: selectedEdge.value?.id === edge.id ? 4 : 2.5, strokeDasharray: ".6 6", strokeLinecap: "round",
+      opacity: traceFocus.value !== undefined && !edge.focused ? .45 : 1 },
+  })),
+]);
+watch(traceMode, () => { if (selectedEdge.value?.kind === "trace") selectedEdge.value = undefined; });
 
-// Vue Flow supplies live absolute coordinates, including parent drags. The zoom pane applies the viewport transform.
-const tracePaths = computed(() => traces.value.lines.flatMap(line => {
-  const a = findNode(questNodeId(line.from)), b = findNode(questNodeId(line.to));
-  if (!a?.dimensions.width || !b?.dimensions.width) return [];
-  const path = questTracePath({ ...a.computedPosition, ...a.dimensions }, { ...b.computedPosition, ...b.dimensions });
-  return { key: line.key, path, muted: !!focusedSub.value && !line.focused };
-}));
+function tracePath(edge: EdgeProps<{ lane: number }>) {
+  const { sourceNode, targetNode, sourceX, targetX, data: { lane } } = edge;
+  const down = sourceNode.computedPosition.y <= targetNode.computedPosition.y;
+  const [upper, lower] = down ? [sourceNode, targetNode] : [targetNode, sourceNode];
+  const bottom = upper.computedPosition.y + upper.dimensions.height;
+  const gap = lower.computedPosition.y - bottom;
+  // Stagger return paths below the upper row, leaving the next group's heading clear.
+  const offset = 16 + lane * 5;
+  const centerY = gap > 0
+    ? bottom + Math.min(100, gap) * (.34 + lane * .10)
+    : lower.computedPosition.y + lower.dimensions.height + 12 + lane * 6;
+  const options = { ...edge, centerY, offset, borderRadius: 12 };
+  // A straight run between distant columns would disappear behind the intervening cards.
+  if (targetX - sourceX > sourceNode.dimensions.width) {
+    const mid = (sourceX + targetX) / 2;
+    const [start] = getSmoothStepPath({ ...options, targetX: mid, targetY: centerY, centerX: sourceX + offset, offset: 6 });
+    const [end] = getSmoothStepPath({ ...options, sourceX: mid, sourceY: centerY, centerX: targetX - offset, offset: 6 });
+    return start + end;
+  }
+  if (targetX - sourceX > offset * 2) {
+    return getSmoothStepPath({ ...options, centerX: targetX - offset, offset: 6 })[0];
+  }
+  return getSmoothStepPath(options)[0];
+}
 
 const traceLimit = ref(6);
 watch(() => focusedSub.value?.id, () => { traceLimit.value = 6; });
@@ -136,7 +176,7 @@ function updateNodes(result: ReturnType<typeof buildQuestFlow>, reset = false) {
 watch(projection, result => {
   selectedEdge.value = undefined;
   updateNodes(result);
-  edges.value = result.edges.map(edge => ({ id: edge.id, source: edge.source, target: edge.target,
+  flowEdges.value = result.edges.map(edge => ({ id: edge.id, source: edge.source, target: edge.target,
     // Vue Flow adds one level for each parent: main groups render at 2, task cards at 4.
     // Keep the entire edge (path, arrow and label) above group fills and below task cards.
     sourceHandle: edge.kind, targetHandle: "in", type: "smoothstep", data: edge, zIndex: 3,
@@ -151,11 +191,11 @@ watch(projection, result => {
 
 watch(() => props.selection, selection => {
   selectedEdge.value = undefined;
-  if (selection?.kind === "main") { mainId.value = selection.id; page.value = 0; }
+  // The sidebar selects tasks. Only the scope picker narrows the graph.
   if (selection?.kind === "sub") {
-    const selected = props.project.subQuests.find(sub => sub.id === selection.id);
+    const selected = tasks.value.get(selection.id);
     if (selected) {
-      if (mainId.value !== null && mainId.value !== selected.mainQuestId) mainId.value = selected.mainQuestId;
+      if (mainId.value !== null && mainId.value !== selected.mainQuestId) mainId.value = null;
       const filtered = props.project.subQuests.filter(sub => mainId.value === null || sub.mainQuestId === mainId.value);
       page.value = Math.floor(filtered.findIndex(sub => sub.id === selected.id) / QUEST_FLOW_PAGE_SIZE);
     }
@@ -217,13 +257,21 @@ function editNode({ node }: NodeMouseEvent) {
   if (node.type !== "quest") return;
   if (!node.data.missing && node.data.questId !== null) emit("edit", node.data.questId);
 }
-function selectEdge({ edge }: EdgeMouseEvent) { selectedEdge.value = projection.value.edges.find(item => item.id === edge.id); }
+function selectEdge({ edge }: EdgeMouseEvent) {
+  selectedEdge.value = projection.value.edges.find(item => item.id === edge.id) ?? traces.value.lines.find(item => item.id === edge.id);
+}
 function connect(connection: Connection) {
   const source = projection.value.nodes.find(node => node.id === connection.source);
   const target = projection.value.nodes.find(node => node.id === connection.target);
   if (!source || !target || source.missing || target.missing || source.questId === null || target.questId === null) return;
-  const message = connectQuestFlow(props.project, source.questId, target.questId, connection.sourceHandle === "failure" ? "failure" : "next");
-  if (message) toast.warning(message);
+  const kind = connection.sourceHandle;
+  if (kind !== "trace" && kind !== "next" && kind !== "failure") return;
+  const message = connectQuestFlow(props.project, source.questId, target.questId, kind);
+  if (message) { toast.warning(message); return; }
+  if (kind === "trace") {
+    selectedEdge.value = undefined;
+    emit("select", source.questId);
+  }
 }
 function removeLink() {
   if (selectedEdge.value) disconnectQuestFlow(props.project, selectedEdge.value);
@@ -250,21 +298,13 @@ function removeLink() {
     <p v-if="projection.omitted" class="flow-warning" role="status">当前图省略了 {{ projection.omitted }} 条连线，任务数据完整保留。可切换主任务或在任务属性中查看全部衔接。</p>
     <p v-if="traces.omitted" class="flow-warning" role="status">画布上还有 {{ traces.omitted }} 条关联线未显示。选中子任务可优先查看它的关联。</p>
     <div class="flow-canvas" :class="{ 'is-panning': panning }" @pointerdown.capture="startCanvasPan" @contextmenu.prevent>
-      <VueFlow v-if="nodes.length" :id="flowId" v-model:nodes="nodes" v-model:edges="edges" :min-zoom=".15" :max-zoom="1.6" :delete-key-code="null" :disable-keyboard-a11y="!editorActive()" :edges-updatable="false" :pan-on-drag="[0]" fit-view-on-init
+      <VueFlow v-if="nodes.length" :id="flowId" v-model:nodes="nodes" :edges="edges" :min-zoom=".15" :max-zoom="1.6" :delete-key-code="null" :disable-keyboard-a11y="!editorActive()" :edges-updatable="false" :pan-on-drag="[0]" fit-view-on-init
         @nodes-initialized.once="fitInitialView" @connect="connect" @node-click="selectNode" @node-double-click="editNode" @node-drag="dragStop" @node-drag-stop="dragStop" @edge-click="selectEdge" @pane-click="clearSelection">
-        <template #zoom-pane>
-          <svg v-if="tracePaths.length" class="trace-layer" aria-hidden="true">
-            <defs>
-              <marker :id="flowId + '-dot'" markerWidth="8" markerHeight="8" refX="4" refY="4" markerUnits="userSpaceOnUse">
-                <circle cx="4" cy="4" r="3.5" fill="#8853cd" />
-              </marker>
-            </defs>
-            <path v-for="line in tracePaths" :key="line.key" :d="line.path" :class="{ muted: line.muted }"
-              :marker-start="`url(#${flowId}-dot)`" :marker-end="`url(#${flowId}-dot)`" />
-          </svg>
+        <template #edge-trace="slot">
+          <BaseEdge :id="slot.id" :path="tracePath(slot)" :style="slot.style" :interaction-width="10" />
         </template>
         <template #node-quest-group="slot">
-          <div class="flow-group" :class="'group-' + slot.data.kind">
+          <div class="flow-group" :class="['group-' + slot.data.kind, { 'is-current': selection?.kind === slot.data.kind && selection?.id === slot.data.entityId }]">
             <header class="group-heading" :title="'拖动整体移动：' + slot.data.title">
               <span class="group-kind">{{ slot.data.kind === 'chapter' ? (slot.data.entityId === null ? '直属' : '章节') : '主任务' }}</span>
               <strong>{{ slot.data.title }}</strong><small v-if="slot.data.entityId !== null">#{{ slot.data.entityId }}</small>
@@ -288,9 +328,14 @@ function removeLink() {
               </span>
             </div>
             <strong :title="slot.data.title">{{ slot.data.title }}</strong><small :title="slot.data.parent">{{ slot.data.parent }}</small>
-            <div v-if="!slot.data.missing && !slot.data.boundary" class="node-ports"><span v-if="slot.data.finish" class="finish-tag">完成主任务</span><span class="port-label next-port">后续</span><span class="port-label failure-port">回溯</span></div>
-            <Handle v-if="!slot.data.missing && !slot.data.boundary" id="next" type="source" :position="Position.Right" :style="{ top: '78px' }" />
-            <Handle v-if="!slot.data.missing && !slot.data.boundary" id="failure" type="source" :position="Position.Right" :style="{ top: '108px', background: '#d89a51' }" />
+            <span v-if="slot.data.finish && !slot.data.boundary" class="finish-tag">完成主任务</span>
+            <template v-if="!slot.data.missing">
+              <template v-for="port in slot.data.boundary ? boundaryPorts : ports" :key="port.id">
+                <span class="port-label" :style="{ top: port.top, color: port.color }">{{ port.label }}</span>
+                <Handle :id="port.id" type="source" :position="Position.Right" :style="{ top: port.top, background: port.color }"
+                  :title="`拖到其他子任务的左侧入口以设置${port.label}`" :aria-label="`${port.label}出口`" />
+              </template>
+            </template>
           </div>
         </template>
         <Background pattern-color="#aab9d5" :gap="22" :size="1" />
@@ -298,7 +343,10 @@ function removeLink() {
       <div v-else class="flow-empty"><strong>从子任务开始建立衔接</strong><p>在左侧选择主任务，再点击上方「＋ 子任务」。</p></div>
     </div>
     <footer class="flow-footer">
-      <div v-if="selectedEdge" class="selection-actions"><span>#{{ selectedEdge.sourceId }} → {{ selectedEdge.targetId === null ? '空引用' : '#' + selectedEdge.targetId }} · {{ selectedEdge.kind === 'failure' ? '失败回溯' : '后续第 ' + (selectedEdge.index + 1) + ' 项' }}</span><button type="button" class="danger" @click="removeLink">移除此连线</button></div>
+      <div v-if="selectedEdge" class="selection-actions">
+        <span>#{{ selectedEdge.sourceId }} → {{ selectedEdge.targetId === null ? '空引用' : '#' + selectedEdge.targetId }} · {{ selectedEdge.kind === 'trace' ? '关联子任务' : selectedEdge.kind === 'failure' ? '失败回溯' : '后续第 ' + (selectedEdge.index + 1) + ' 项' }}</span>
+        <button type="button" class="danger" @click="removeLink">{{ selectedEdge.kind === 'trace' ? '解除关联' : '移除此连线' }}</button>
+      </div>
       <div v-else-if="focusedSub" class="selection-details">
         <div class="selection-actions"><span>{{ focusedSub.title || '未命名子任务' }} · #{{ focusedSub.id }}</span><button type="button" @click="emit('edit', focusedSub.id)">编辑任务属性</button></div>
         <div v-if="traceGroups.length" :key="focusedSub.id" class="trace-details" aria-live="polite">
@@ -342,15 +390,13 @@ button:focus-visible, select:focus-visible { outline: 2px solid #6ba4ef; outline
 .trace-switch { display: flex; gap: 2px; padding: 3px; background: #f4f8ff; border: 1px solid #d3deef; border-radius: 8px; }
 .trace-switch button { padding: 4px 11px; background: transparent; border: 0; border-radius: 5px; }
 .trace-switch button[aria-pressed="true"] { color: #225db4; font-weight: 600; background: #fff; box-shadow: 0 1px 4px #2347850b, 0 0 0 1px #d3deef; }
-.trace-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; z-index: 3; pointer-events: none; }
-.trace-layer path { fill: none; stroke: #8853cd; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: .6 6; }
-.trace-layer path.muted { opacity: .45; }
 .flow-warning { margin: 0; padding: 8px 16px; background: #fff7e8; color: #986724; font-size: 12px; }
 .flow-canvas { flex: 1; min-height: 210px; position: relative; border-block: 1px solid #e1e7f4; background: #f5f8ff60; }
 .flow-canvas.is-panning, .flow-canvas.is-panning :deep(*) { cursor: grabbing !important; user-select: none; }
 .flow-node { box-sizing: border-box; position: relative; width: 226px; height: 132px; padding: 12px 16px; border: 1px solid #cbd9f2; border-top: 3px solid #36a7ee; border-radius: 10px; background: #fff; box-shadow: 0 3px 12px #4b669412; }
 .flow-group { position: relative; box-sizing: border-box; width: 100%; height: 100%; border: 1px solid #b5a7e6; border-radius: 16px; background: #f1edff70; color: #8772bd; cursor: grab; }
 .flow-group.group-main { border-color: #9fc4e8; border-radius: 12px; background: #f3f9ffbf; color: #5282b5; }
+.flow-group.is-current { border-color: #337dd7; box-shadow: 0 0 0 3px #337dd72b; }
 .group-heading { display: flex; align-items: center; gap: 8px; position: absolute; left: 16px; right: 16px; top: 12px; height: 30px; cursor: grab; user-select: none; white-space: nowrap; }
 .group-heading:active { cursor: grabbing; }
 .group-heading strong { overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
@@ -365,11 +411,9 @@ button:focus-visible, select:focus-visible { outline: 2px solid #6ba4ef; outline
 .flow-node.is-missing { border-color: #e2b47f; background: #fffaf2; }
 .node-meta { display: flex; justify-content: space-between; align-items: center; height: 18px; gap: 6px; color: #657896; font-size: 11px; }
 .trace-count { display: inline-flex; align-items: center; gap: 3px; border-radius: 5px; color: #7240b9; background: #f3edff; padding: 2px 6px; font-weight: 600; }
-.flow-node strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 8px; color: #3c5278; font-size: 14px; }
+.flow-node strong { display: block; max-width: 150px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 8px; color: #3c5278; font-size: 14px; }
 .flow-node small { display: block; max-width: 145px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 7px; color: #8e9db6; font-size: 11px; }
-.port-label { position: absolute; right: 12px; font-size: 10px; }
-.next-port { top: 70px; color: #5493d3; }
-.failure-port { top: 100px; color: #b58851; }
+.port-label { position: absolute; right: 12px; transform: translateY(-50%); font-size: 11px; }
 .finish-tag { display: inline-block; color: #519d87; background: #edf8f4; border-radius: 4px; padding: 2px 5px; margin-top: 8px; font-size: 10px; }
 :deep(.vue-flow__handle) { width: 9px; height: 9px; background: #649ce1; border: 2px solid #fff; }
 :deep(.vue-flow__edge.selected .vue-flow__edge-path) { stroke-width: 4; }

@@ -4,7 +4,7 @@ import type { QuestProject, QuestSub } from "./types";
 export const QUEST_FLOW_PAGE_SIZE = 50;
 const NODE_LIMIT = 100;
 const EDGE_LIMIT = 300;
-export type QuestFlowLink = { sourceId: number; targetId: number | null; kind: "next" | "failure"; index: number };
+export type QuestFlowLink = { sourceId: number; targetId: number | null; kind: "next" | "failure" | "trace"; index: number };
 export type QuestFlowNode = { id: string; questId: number | null; mainQuestId: number | null; title: string; parent: string; boundary: boolean; missing: boolean; finish: boolean };
 export type QuestFlowGroup = { id: string; kind: "chapter" | "main"; entityId: number | null; parentId?: string; title: string; count: number; total: number };
 export type QuestFlowEdge = QuestFlowLink & { id: string; source: string; target: string };
@@ -16,21 +16,20 @@ export type QuestTraceMode = "off" | "focus" | "all";
 export function buildQuestTraces(nodes: QuestFlowNode[], tasks: ReadonlyMap<number, QuestSub>, selectedId: number | undefined, mode: QuestTraceMode) {
   const visible = new Set(nodes.flatMap(node => node.missing || node.questId === null ? [] : [node.questId]));
   const linked = new Set<number>();
-  const lines: { key: string; from: number; to: number; focused: boolean }[] = [];
+  const lines: (QuestFlowEdge & { focused: boolean })[] = [];
   if (mode !== "off" && (mode === "all" || selectedId !== undefined)) {
-    const seen = new Set<string>();
-    for (const from of visible) {
-      for (const to of tasks.get(from)?.traceQuestIds ?? []) {
-        if (from === to || !visible.has(to)) continue;
-        const focused = from === selectedId || to === selectedId;
-        if (!focused && mode === "focus") continue;
-        // A reciprocal pair shares one undirected stroke. The footer keeps both directions.
-        const key = from < to ? `${from}:${to}` : `${to}:${from}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        if (focused) linked.add(from === selectedId ? to : from);
-        lines.push({ key, from, to, focused });
-      }
+    for (const sourceId of visible) {
+      const ids = tasks.get(sourceId)?.traceQuestIds ?? [];
+      const seen = new Set<number>();
+      ids.forEach((targetId, index) => {
+        if (sourceId === targetId || !visible.has(targetId) || seen.has(targetId)) return;
+        const focused = sourceId === selectedId || targetId === selectedId;
+        if (!focused && mode === "focus") return;
+        seen.add(targetId);
+        if (focused) linked.add(sourceId === selectedId ? targetId : sourceId);
+        lines.push({ kind: "trace", id: `trace:${sourceId}:${targetId}`, sourceId, targetId, index, focused,
+          source: questNodeId(sourceId), target: questNodeId(targetId) });
+      });
     }
   }
   const omitted = Math.max(0, lines.length - EDGE_LIMIT);
@@ -39,30 +38,6 @@ export function buildQuestTraces(nodes: QuestFlowNode[], tasks: ReadonlyMap<numb
     lines.length = EDGE_LIMIT;
   }
   return { lines, linked, omitted };
-}
-
-type TraceRect = { x: number; y: number; width: number; height: number };
-
-/** Use the top/bottom of stacked cards, away from the editable left/right handles. */
-export function questTracePath(a: TraceRect, b: TraceRect) {
-  const [top, bottom] = a.y < b.y ? [a, b] : [b, a];
-  const gap = bottom.y - top.y - top.height;
-  const dx = bottom.x - top.x;
-  if (gap > 8) {
-    if (gap > top.height && Math.abs(dx) < top.width * .5) {
-      // Detour around intervening cards in the same column.
-      const x1 = top.x + top.width, x2 = bottom.x + bottom.width;
-      const y1 = top.y + 32, y2 = bottom.y + 32, side = Math.max(x1, x2) + 34;
-      return `M${x1} ${y1} Q${side} ${y1} ${side} ${y1 + 24} V${y2 - 24} Q${side} ${y2} ${x2} ${y2}`;
-    }
-    const offset = Math.max(-.25, Math.min(.25, dx / (4 * top.width)));
-    const x1 = top.x + top.width * (.5 + offset), x2 = bottom.x + bottom.width * (.5 - offset);
-    const middle = bottom.y - gap / 2;
-    return `M${x1} ${top.y + top.height} C${x1} ${middle} ${x2} ${middle} ${x2} ${bottom.y}`;
-  }
-  const x1 = top.x + top.width / 2, x2 = bottom.x + bottom.width / 2;
-  const bend = top.y - 32;
-  return `M${x1} ${top.y} C${x1} ${bend} ${x2} ${bend} ${x2} ${bottom.y}`;
 }
 
 /** Bounded projection only; omitted relationships remain intact in the project. */
@@ -230,7 +205,12 @@ export function layoutQuestFlow(nodes: QuestFlowNode[], edges: QuestFlowEdge[]) 
 export function connectQuestFlow(project: QuestProject, sourceId: number, targetId: number, kind: QuestFlowLink["kind"]) {
   const source = project.subQuests.find(sub => sub.id === sourceId);
   if (!source || !project.subQuests.some(sub => sub.id === targetId)) return "任务已不存在，请重新选择。";
-  if (kind === "failure") {
+  if (kind === "trace") {
+    if (sourceId === targetId) return "不能关联当前子任务";
+    if (source.traceQuestIds.includes(targetId)) return "该子任务已关联，不能重复添加";
+    if (source.traceQuestIds.length >= 100) return "最多关联 100 个子任务";
+    source.traceQuestIds.push(targetId);
+  } else if (kind === "failure") {
     if (targetId === -1) return "ID -1 是无回溯标记，不能作为失败回溯目标。";
     source.failureQuestId = targetId;
   } else {
@@ -249,8 +229,9 @@ export function disconnectQuestFlow(project: QuestProject, link: QuestFlowLink) 
     if (source.failureQuestId !== link.targetId) return false;
     source.failureQuestId = -1;
   } else {
-    if (source.nextQuestIds[link.index] !== link.targetId) return false;
-    source.nextQuestIds.splice(link.index, 1);
+    const ids = link.kind === "trace" ? source.traceQuestIds : source.nextQuestIds;
+    if (ids[link.index] !== link.targetId) return false;
+    ids.splice(link.index, 1);
   }
   return true;
 }
