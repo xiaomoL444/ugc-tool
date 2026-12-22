@@ -468,7 +468,7 @@ function editFlowTask(id: number) {
         </footer>
       </aside></StudioSidebarContent>
 
-      <KeepAlive><QuestFlowGraph v-if="editorView === 'flow'" :project="project" :selection="selection" @select="reveal({ kind: 'sub', id: $event })" @edit="editFlowTask" /></KeepAlive>
+      <KeepAlive><QuestFlowGraph v-if="editorView === 'flow'" :project="project" :selection="selection" @select="reveal({ kind: 'sub', id: $event })" @clear="selection = null" @edit="editFlowTask" /></KeepAlive>
       <main v-show="editorView === 'properties'" ref="inspector" class="quest-inspector" aria-label="任务属性">
         <template v-if="selectedItem">
           <nav class="quest-breadcrumb" aria-label="任务路径">

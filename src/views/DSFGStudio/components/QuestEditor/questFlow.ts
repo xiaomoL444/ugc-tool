@@ -1,5 +1,5 @@
 import { graphlib, layout } from "@dagrejs/dagre";
-import type { QuestProject } from "./types";
+import type { QuestProject, QuestSub } from "./types";
 
 export const QUEST_FLOW_PAGE_SIZE = 50;
 const NODE_LIMIT = 100;
@@ -9,6 +9,61 @@ export type QuestFlowNode = { id: string; questId: number | null; mainQuestId: n
 export type QuestFlowGroup = { id: string; kind: "chapter" | "main"; entityId: number | null; parentId?: string; title: string; count: number; total: number };
 export type QuestFlowEdge = QuestFlowLink & { id: string; source: string; target: string };
 export const questNodeId = (id: number) => `quest:${id}`;
+
+export type QuestTraceMode = "off" | "focus" | "all";
+
+/** Only draw between existing cards. Trace links never enter the execution graph or Dagre. */
+export function buildQuestTraces(nodes: QuestFlowNode[], tasks: ReadonlyMap<number, QuestSub>, selectedId: number | undefined, mode: QuestTraceMode) {
+  const visible = new Set(nodes.flatMap(node => node.missing || node.questId === null ? [] : [node.questId]));
+  const linked = new Set<number>();
+  const lines: { key: string; from: number; to: number; focused: boolean }[] = [];
+  if (mode !== "off" && (mode === "all" || selectedId !== undefined)) {
+    const seen = new Set<string>();
+    for (const from of visible) {
+      for (const to of tasks.get(from)?.traceQuestIds ?? []) {
+        if (from === to || !visible.has(to)) continue;
+        const focused = from === selectedId || to === selectedId;
+        if (!focused && mode === "focus") continue;
+        // A reciprocal pair shares one undirected stroke. The footer keeps both directions.
+        const key = from < to ? `${from}:${to}` : `${to}:${from}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (focused) linked.add(from === selectedId ? to : from);
+        lines.push({ key, from, to, focused });
+      }
+    }
+  }
+  const omitted = Math.max(0, lines.length - EDGE_LIMIT);
+  if (omitted) {
+    lines.sort((a, b) => Number(b.focused) - Number(a.focused));
+    lines.length = EDGE_LIMIT;
+  }
+  return { lines, linked, omitted };
+}
+
+type TraceRect = { x: number; y: number; width: number; height: number };
+
+/** Use the top/bottom of stacked cards, away from the editable left/right handles. */
+export function questTracePath(a: TraceRect, b: TraceRect) {
+  const [top, bottom] = a.y < b.y ? [a, b] : [b, a];
+  const gap = bottom.y - top.y - top.height;
+  const dx = bottom.x - top.x;
+  if (gap > 8) {
+    if (gap > top.height && Math.abs(dx) < top.width * .5) {
+      // Detour around intervening cards in the same column.
+      const x1 = top.x + top.width, x2 = bottom.x + bottom.width;
+      const y1 = top.y + 32, y2 = bottom.y + 32, side = Math.max(x1, x2) + 34;
+      return `M${x1} ${y1} Q${side} ${y1} ${side} ${y1 + 24} V${y2 - 24} Q${side} ${y2} ${x2} ${y2}`;
+    }
+    const offset = Math.max(-.25, Math.min(.25, dx / (4 * top.width)));
+    const x1 = top.x + top.width * (.5 + offset), x2 = bottom.x + bottom.width * (.5 - offset);
+    const middle = bottom.y - gap / 2;
+    return `M${x1} ${top.y + top.height} C${x1} ${middle} ${x2} ${middle} ${x2} ${bottom.y}`;
+  }
+  const x1 = top.x + top.width / 2, x2 = bottom.x + bottom.width / 2;
+  const bend = top.y - 32;
+  return `M${x1} ${top.y} C${x1} ${bend} ${x2} ${bend} ${x2} ${bottom.y}`;
+}
 
 /** Bounded projection only; omitted relationships remain intact in the project. */
 export function buildQuestFlow(project: QuestProject, mainId: number | null, page: number) {

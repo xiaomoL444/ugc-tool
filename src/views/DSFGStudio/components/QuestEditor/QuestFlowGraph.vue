@@ -6,15 +6,17 @@ import { VueFlow, Handle, Position, MarkerType, useVueFlow, type Node, type Edge
 import { Background } from "@vue-flow/background";
 import { toast } from "vue-sonner";
 import type { QuestProject, QuestSelection } from "./types";
-import { buildQuestFlow, connectQuestFlow, disconnectQuestFlow, layoutQuestFlowGroups, fitQuestFlowGroupBounds, questFlowAbsolutePositions, questNodeId, QUEST_FLOW_PAGE_SIZE, type QuestFlowBox, type QuestFlowEdge } from "./questFlow";
+import { buildQuestFlow, buildQuestTraces, questTracePath, connectQuestFlow, disconnectQuestFlow, layoutQuestFlowGroups,
+  fitQuestFlowGroupBounds, questFlowAbsolutePositions, questNodeId, QUEST_FLOW_PAGE_SIZE,
+  type QuestFlowBox, type QuestFlowEdge, type QuestTraceMode } from "./questFlow";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
 
 const props = defineProps<{ project: QuestProject; selection: QuestSelection | null }>();
-const emit = defineEmits<{ (event: "select", id: number): void; (event: "edit", id: number): void }>();
+const emit = defineEmits<{ (event: "select", id: number): void; (event: "edit", id: number): void; (event: "clear"): void }>();
 const flowId = `quest-flow-${crypto.randomUUID()}`;
 const editorActive = inject(studioEditorActiveKey, () => true);
-const { fitView, zoomIn, zoomOut, panBy } = useVueFlow(flowId);
+const { fitView, zoomIn, zoomOut, panBy, findNode, setCenter } = useVueFlow(flowId);
 const panning = ref(false);
 let cancelPan: (() => void) | undefined;
 
@@ -62,11 +64,45 @@ const selectedEdge = ref<QuestFlowEdge>();
 const positions = new Map<string, { x: number; y: number }>();
 const parents = new Map<string, string | undefined>();
 const projection = computed(() => buildQuestFlow(props.project, mainId.value, page.value));
-const selectedSub = computed(() => props.selection?.kind === "sub" ? props.project.subQuests.find(sub => sub.id === props.selection?.id) : undefined);
+const tasks = computed(() => new Map(props.project.subQuests.map(sub => [sub.id, sub])));
+const selectedSub = computed(() => props.selection?.kind === "sub" ? tasks.value.get(props.selection.id) : undefined);
+const traceModes = [
+  { value: "off", label: "隐藏", title: "隐藏关联线" },
+  { value: "focus", label: "选中时", title: "只显示与选中任务相关的关联线" },
+  { value: "all", label: "全部", title: "显示当前画布内的全部关联线" },
+] as const;
+const traceMode = ref<QuestTraceMode>("focus");
+const visibleIds = computed(() => new Set(projection.value.nodes.map(node => node.questId)));
+const focusedSub = computed(() => !selectedEdge.value && selectedSub.value && visibleIds.value.has(selectedSub.value.id)
+  ? selectedSub.value : undefined);
+const traces = computed(() => buildQuestTraces(projection.value.nodes, tasks.value, focusedSub.value?.id, traceMode.value));
+
+// Vue Flow supplies live absolute coordinates, including parent drags. The zoom pane applies the viewport transform.
+const tracePaths = computed(() => traces.value.lines.flatMap(line => {
+  const a = findNode(questNodeId(line.from)), b = findNode(questNodeId(line.to));
+  if (!a?.dimensions.width || !b?.dimensions.width) return [];
+  const path = questTracePath({ ...a.computedPosition, ...a.dimensions }, { ...b.computedPosition, ...b.dimensions });
+  return { key: line.key, path, muted: !!focusedSub.value && !line.focused };
+}));
+
+const traceLimit = ref(6);
+watch(() => focusedSub.value?.id, () => { traceLimit.value = 6; });
+const traceGroups = computed(() => {
+  const sub = focusedSub.value;
+  if (!sub) return [];
+  // Incoming references can originate on a different page or under a different main quest.
+  const incoming = props.project.subQuests.filter(other => other.id !== sub.id && other.traceQuestIds.includes(sub.id));
+  return [
+    { label: "关联了", ids: [...new Set(sub.traceQuestIds)] },
+    { label: "关联它的任务", ids: incoming.map(other => other.id) },
+  ].filter(group => group.ids.length);
+});
 let fittedScope = "";
 let active = true;
 
 function fit() { void nextTick(() => { if (active && editorActive()) void fitView({ padding: .22, duration: 250, maxZoom: 1 }); }); }
+// Wait for the canvas resize observer to replace Vue Flow's initial viewport size.
+function fitInitialView() { requestAnimationFrame(fit); }
 onActivated(() => { active = true; fit(); });
 onDeactivated(() => { active = false; cancelPan?.(); });
 function updateNodes(result: ReturnType<typeof buildQuestFlow>, reset = false) {
@@ -114,6 +150,7 @@ watch(projection, result => {
 }, { immediate: true });
 
 watch(() => props.selection, selection => {
+  selectedEdge.value = undefined;
   if (selection?.kind === "main") { mainId.value = selection.id; page.value = 0; }
   if (selection?.kind === "sub") {
     const selected = props.project.subQuests.find(sub => sub.id === selection.id);
@@ -159,6 +196,23 @@ function selectNode({ node }: NodeMouseEvent) {
   if (node.type !== "quest") return;
   if (!node.data.missing && node.data.questId !== null) emit("select", node.data.questId);
 }
+function clearSelection() {
+  selectedEdge.value = undefined;
+  if (selectedSub.value) emit("clear");
+}
+async function locateTrace(id: number) {
+  if (!tasks.value.has(id)) return;
+  emit("select", id);
+  await nextTick();
+  // Switching pages also schedules a fit. Center on the final layout after that change.
+  requestAnimationFrame(() => {
+    if (!active || !editorActive() || focusedSub.value?.id !== id) return;
+    const key = questNodeId(id);
+    const position = positions.get(key);
+    const node = nodes.value.find(item => item.id === key);
+    if (position && node) void setCenter(position.x + Number(node.width) / 2, position.y + Number(node.height) / 2, { zoom: 1, duration: 250 });
+  });
+}
 function editNode({ node }: NodeMouseEvent) {
   if (node.type !== "quest") return;
   if (!node.data.missing && node.data.questId !== null) emit("edit", node.data.questId);
@@ -183,11 +237,32 @@ function removeLink() {
       <div class="scope-control"><strong>任务衔接</strong><StudioSelectField :value="mainId ?? ''" aria-label="衔接图主任务范围" @change="changeMain"><option value="">全部主任务</option><option v-for="main in project.mainQuests" :key="main.id" :value="main.id">{{ main.title || '未命名主任务' }} #{{ main.id }}</option></StudioSelectField></div>
       <div class="flow-controls"><button type="button" @click="arrange">整理布局</button><button type="button" @click="fit">适应画布</button><button type="button" aria-label="缩小任务图" @click="zoomOut()">−</button><button type="button" aria-label="放大任务图" @click="zoomIn()">＋</button></div>
     </header>
-    <div class="flow-guide"><span class="legend-next">后续任务</span><span class="legend-failure">失败回溯</span></div>
+    <div class="flow-guide">
+      <span class="legend-next">后续任务</span><span class="legend-failure">失败回溯</span><span class="legend-trace">关联子任务</span>
+      <div class="trace-control" role="group" aria-label="关联线显示方式">
+        关联线
+        <div class="trace-switch">
+          <button v-for="mode in traceModes" :key="mode.value" type="button" :aria-pressed="traceMode === mode.value"
+            :title="mode.title" @click="traceMode = mode.value">{{ mode.label }}</button>
+        </div>
+      </div>
+    </div>
     <p v-if="projection.omitted" class="flow-warning" role="status">当前图省略了 {{ projection.omitted }} 条连线，任务数据完整保留。可切换主任务或在任务属性中查看全部衔接。</p>
+    <p v-if="traces.omitted" class="flow-warning" role="status">画布上还有 {{ traces.omitted }} 条关联线未显示。选中子任务可优先查看它的关联。</p>
     <div class="flow-canvas" :class="{ 'is-panning': panning }" @pointerdown.capture="startCanvasPan" @contextmenu.prevent>
       <VueFlow v-if="nodes.length" :id="flowId" v-model:nodes="nodes" v-model:edges="edges" :min-zoom=".15" :max-zoom="1.6" :delete-key-code="null" :disable-keyboard-a11y="!editorActive()" :edges-updatable="false" :pan-on-drag="[0]" fit-view-on-init
-        @connect="connect" @node-click="selectNode" @node-double-click="editNode" @node-drag="dragStop" @node-drag-stop="dragStop" @edge-click="selectEdge" @pane-click="selectedEdge = undefined">
+        @nodes-initialized.once="fitInitialView" @connect="connect" @node-click="selectNode" @node-double-click="editNode" @node-drag="dragStop" @node-drag-stop="dragStop" @edge-click="selectEdge" @pane-click="clearSelection">
+        <template #zoom-pane>
+          <svg v-if="tracePaths.length" class="trace-layer" aria-hidden="true">
+            <defs>
+              <marker :id="flowId + '-dot'" markerWidth="8" markerHeight="8" refX="4" refY="4" markerUnits="userSpaceOnUse">
+                <circle cx="4" cy="4" r="3.5" fill="#8853cd" />
+              </marker>
+            </defs>
+            <path v-for="line in tracePaths" :key="line.key" :d="line.path" :class="{ muted: line.muted }"
+              :marker-start="`url(#${flowId}-dot)`" :marker-end="`url(#${flowId}-dot)`" />
+          </svg>
+        </template>
         <template #node-quest-group="slot">
           <div class="flow-group" :class="'group-' + slot.data.kind">
             <header class="group-heading" :title="'拖动整体移动：' + slot.data.title">
@@ -199,9 +274,19 @@ function removeLink() {
           </div>
         </template>
         <template #node-quest="slot">
-          <div class="flow-node" :class="{ 'is-selected': slot.selected, 'is-boundary': slot.data.boundary, 'is-missing': slot.data.missing }">
+          <div class="flow-node" :class="{ 'is-selected': slot.selected, 'is-linked': traces.linked.has(slot.data.questId), 'is-boundary': slot.data.boundary, 'is-missing': slot.data.missing }">
             <Handle id="in" type="target" :position="Position.Left" :connectable="!slot.data.missing" />
-            <div class="node-meta"><span>{{ slot.data.questId === null ? '空引用' : '#' + slot.data.questId }}</span><span v-if="slot.data.boundary && !slot.data.missing">范围外关联</span></div>
+            <div class="node-meta">
+              <span>{{ slot.data.questId === null ? '空引用' : '#' + slot.data.questId }}</span>
+              <span v-if="slot.data.boundary && !slot.data.missing">范围外关联</span>
+              <span v-if="tasks.get(slot.data.questId)?.traceQuestIds.length" class="trace-count"
+                :title="`关联了 ${tasks.get(slot.data.questId)?.traceQuestIds.length} 个子任务`">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.8M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.8-1.8" />
+                </svg>
+                {{ tasks.get(slot.data.questId)?.traceQuestIds.length }}
+              </span>
+            </div>
             <strong :title="slot.data.title">{{ slot.data.title }}</strong><small :title="slot.data.parent">{{ slot.data.parent }}</small>
             <div v-if="!slot.data.missing && !slot.data.boundary" class="node-ports"><span v-if="slot.data.finish" class="finish-tag">完成主任务</span><span class="port-label next-port">后续</span><span class="port-label failure-port">回溯</span></div>
             <Handle v-if="!slot.data.missing && !slot.data.boundary" id="next" type="source" :position="Position.Right" :style="{ top: '78px' }" />
@@ -214,7 +299,21 @@ function removeLink() {
     </div>
     <footer class="flow-footer">
       <div v-if="selectedEdge" class="selection-actions"><span>#{{ selectedEdge.sourceId }} → {{ selectedEdge.targetId === null ? '空引用' : '#' + selectedEdge.targetId }} · {{ selectedEdge.kind === 'failure' ? '失败回溯' : '后续第 ' + (selectedEdge.index + 1) + ' 项' }}</span><button type="button" class="danger" @click="removeLink">移除此连线</button></div>
-      <div v-else-if="selectedSub" class="selection-actions"><span>{{ selectedSub.title || '未命名子任务' }} · #{{ selectedSub.id }}</span><button type="button" @click="emit('edit', selectedSub.id)">编辑任务属性</button></div>
+      <div v-else-if="focusedSub" class="selection-details">
+        <div class="selection-actions"><span>{{ focusedSub.title || '未命名子任务' }} · #{{ focusedSub.id }}</span><button type="button" @click="emit('edit', focusedSub.id)">编辑任务属性</button></div>
+        <div v-if="traceGroups.length" :key="focusedSub.id" class="trace-details" aria-live="polite">
+          <div v-for="group in traceGroups" :key="group.label" class="trace-group">
+            <span>{{ group.label }}</span>
+            <button v-for="id in group.ids.slice(0, traceLimit)" :key="id" type="button" :disabled="!tasks.has(id)"
+              :title="tasks.has(id) ? `定位到${tasks.get(id)?.title || '未命名子任务'} #${id}` : '请在任务属性中检查此关联'"
+              @click="locateTrace(id)">
+              <span>{{ tasks.has(id) ? tasks.get(id)?.title || '未命名子任务' : '未找到子任务' }}</span>
+              #{{ id }}<small v-if="tasks.has(id) && !visibleIds.has(id)">范围外</small>
+            </button>
+            <button v-if="group.ids.length > traceLimit" type="button" @click="traceLimit += 24">更多（剩余 {{ group.ids.length - traceLimit }}）</button>
+          </div>
+        </div>
+      </div>
       <span v-else>点击连线可移除关联；拖动卡片可调整布局。</span>
       <div v-if="projection.pageCount > 1" class="flow-pages"><button type="button" :disabled="projection.page === 0" @click="page = projection.page - 1">上一页</button><span>{{ projection.page + 1 }}/{{ projection.pageCount }} · {{ projection.total }} 个子任务</span><button type="button" :disabled="projection.page + 1 >= projection.pageCount" @click="page = projection.page + 1">下一页</button></div>
     </footer>
@@ -222,23 +321,32 @@ function removeLink() {
 </template>
 
 <style scoped>
-.quest-flow { display: flex; flex-direction: column; min-height: 0; height: 100%; min-width: 0; color: #415675; text-align: left; }
+.quest-flow { display: flex; flex-direction: column; min-height: 0; height: 100%; min-width: 0; overflow: auto; color: #415675; text-align: left; }
 .flow-toolbar, .flow-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 16px; }
 .flow-toolbar { border-bottom: 1px solid #dde5f4; background: #ffffffa8; }
 .scope-control, .flow-controls, .selection-actions, .flow-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.scope-control strong { font-size: 14px; margin-right: 6px; }
+.scope-control { flex-wrap: nowrap; }
+.scope-control strong { font-size: 14px; margin-right: 6px; white-space: nowrap; }
+.scope-control :deep(.studio-select-field) { width: 180px; min-width: 0; }
 button, select { font: inherit; font-size: 12px; color: #526c91; background: #fff; border: 1px solid #d6e1f3; border-radius: 6px; padding: 7px 10px; }
-.studio-select-field { max-width: 260px; }
 button { cursor: pointer; }
 button:hover:not(:disabled) { background: #edf5ff; border-color: #94bce9; }
 button:disabled { opacity: .4; cursor: default; }
 button:focus-visible, select:focus-visible { outline: 2px solid #6ba4ef; outline-offset: 2px; }
-.flow-guide { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 10px 16px; font-size: 11px; color: #8191ad; }
-.legend-next::before, .legend-failure::before { content: ''; display: inline-block; width: 22px; margin-right: 6px; vertical-align: middle; border-top: 2px solid #185abd; }
-.legend-next::before { border-top-width: 3px; }
-.legend-failure::before { border-color: #d89a51; border-top-style: dashed; }
+.flow-guide { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; padding: 6px 16px; font-size: 12px; color: #586d8a; }
+.flow-guide > span::before { content: ''; display: inline-block; width: 22px; margin-right: 6px; vertical-align: middle; border-top: 2px solid #185abd; }
+.flow-guide .legend-next::before { border-top-width: 3px; }
+.flow-guide .legend-failure::before { border-color: #d89a51; border-top-style: dashed; }
+.flow-guide .legend-trace::before { border-top: 3px dotted #8853cd; }
+.trace-control { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.trace-switch { display: flex; gap: 2px; padding: 3px; background: #f4f8ff; border: 1px solid #d3deef; border-radius: 8px; }
+.trace-switch button { padding: 4px 11px; background: transparent; border: 0; border-radius: 5px; }
+.trace-switch button[aria-pressed="true"] { color: #225db4; font-weight: 600; background: #fff; box-shadow: 0 1px 4px #2347850b, 0 0 0 1px #d3deef; }
+.trace-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; z-index: 3; pointer-events: none; }
+.trace-layer path { fill: none; stroke: #8853cd; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: .6 6; }
+.trace-layer path.muted { opacity: .45; }
 .flow-warning { margin: 0; padding: 8px 16px; background: #fff7e8; color: #986724; font-size: 12px; }
-.flow-canvas { flex: 1; min-height: 280px; position: relative; border-block: 1px solid #e1e7f4; background: #f5f8ff60; }
+.flow-canvas { flex: 1; min-height: 210px; position: relative; border-block: 1px solid #e1e7f4; background: #f5f8ff60; }
 .flow-canvas.is-panning, .flow-canvas.is-panning :deep(*) { cursor: grabbing !important; user-select: none; }
 .flow-node { box-sizing: border-box; position: relative; width: 226px; height: 132px; padding: 12px 16px; border: 1px solid #cbd9f2; border-top: 3px solid #36a7ee; border-radius: 10px; background: #fff; box-shadow: 0 3px 12px #4b669412; }
 .flow-group { position: relative; box-sizing: border-box; width: 100%; height: 100%; border: 1px solid #b5a7e6; border-radius: 16px; background: #f1edff70; color: #8772bd; cursor: grab; }
@@ -251,10 +359,12 @@ button:focus-visible, select:focus-visible { outline: 2px solid #6ba4ef; outline
 .group-main .group-kind { background: #deedfb; }
 .group-count { flex-shrink: 0; margin-left: auto; padding-left: 10px; font-size: 10px; opacity: .8; }
 .group-empty { position: absolute; top: 74px; left: 26px; opacity: .6; font-size: 12px; }
-.flow-node.is-selected { border-color: #669eed; box-shadow: 0 0 0 3px #659bea25; }
 .flow-node.is-boundary { background: #f6f8fd; border-style: dashed; }
+.flow-node.is-linked { border-color: #8853cd; box-shadow: 0 0 0 2px #8853cd24; }
+.flow-node.is-selected { border-color: #337dd7; background: #ecf5ff; box-shadow: 0 0 0 3px #337dd736; }
 .flow-node.is-missing { border-color: #e2b47f; background: #fffaf2; }
-.node-meta { display: flex; justify-content: space-between; gap: 8px; color: #879ab6; font-size: 10px; }
+.node-meta { display: flex; justify-content: space-between; align-items: center; height: 18px; gap: 6px; color: #657896; font-size: 11px; }
+.trace-count { display: inline-flex; align-items: center; gap: 3px; border-radius: 5px; color: #7240b9; background: #f3edff; padding: 2px 6px; font-weight: 600; }
 .flow-node strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 8px; color: #3c5278; font-size: 14px; }
 .flow-node small { display: block; max-width: 145px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 7px; color: #8e9db6; font-size: 11px; }
 .port-label { position: absolute; right: 12px; font-size: 10px; }
@@ -265,6 +375,14 @@ button:focus-visible, select:focus-visible { outline: 2px solid #6ba4ef; outline
 :deep(.vue-flow__edge.selected .vue-flow__edge-path) { stroke-width: 4; }
 .flow-footer { font-size: 11px; color: #8493ab; background: #ffffff94; }
 .selection-actions > span { max-width: 400px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selection-details { flex: 1 1 320px; min-width: 0; color: #415675; font-size: 12px; }
+.trace-details, .trace-group { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.trace-details { margin-top: 8px; column-gap: 20px; max-height: 98px; overflow: auto; }
+.trace-group { min-width: 0; }
+.trace-group button { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; background: #f3edff; color: #7240b9; border: 0; max-width: 100%; white-space: nowrap; }
+.trace-group button:hover:not(:disabled) { background: #ebe0ff; box-shadow: inset 0 0 0 1px #8853cd; }
+.trace-group button:disabled { background: #fff4e6; color: #975c10; opacity: 1; }
+.trace-group button span { max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
 button.danger { color: #b76464; }
 .flow-empty { height: 100%; display: flex; align-items: center; justify-content: center; flex-direction: column; color: #8c9bb2; }
 .flow-empty strong { color: #5d7395; font-size: 16px; }
