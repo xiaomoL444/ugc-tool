@@ -223,6 +223,12 @@
       "name": "qianxing-audio-library",
       "description": "参考项目，提供了如何能够听音效的思路",
       "href": "https://github.com/kunw32747-hue/qianxing-audio-library"
+    },
+    {
+      "id": "miliastra-sfx-search",
+      "name": "miliastra-sfx-search",
+      "description": "天哪，嘟嘟可老师！非常感谢嘟嘟分享整理的音效描述词，还是嘟嘟可主动分享的我真的哭死",
+      "href": "https://github.com/duduk233/miliastra-sfx-search"
     }
   ]
 }
